@@ -1,0 +1,3340 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#ffffff" />
+    <title>LiteChat · 个人空间</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #fff;
+        --side: #f7f7f8;
+        --soft: #f5f5f6;
+        --hover: #eeeef0;
+        --line: #e7e7e9;
+        --edge: #dadadd;
+        --ink: #222327;
+        --muted: #686971;
+        --hint: #75767e;
+        --accent: #fa602f;
+        --hot: #e94f22;
+        --tone: #fff1ea;
+        --rust: #ba401b;
+        --green: #197651;
+        --mint: #e8f7ef;
+        --red: #c23a36;
+        --danger: #fff0ee;
+        --shadow: 0 12px 46px #23232610, 0 3px 10px #23232608;
+        --rail: 268px;
+        --width: 760px;
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --bg: #1c1d20;
+        --side: #16171a;
+        --soft: #26272b;
+        --hover: #303136;
+        --line: #36373d;
+        --edge: #47484f;
+        --ink: #f4f3f1;
+        --muted: #b9b9c0;
+        --hint: #aaaab2;
+        --accent: #ff7143;
+        --hot: #fc602d;
+        --tone: #3c2923;
+        --rust: #ffa17e;
+        --green: #75d5ac;
+        --mint: #1d362d;
+        --red: #ff948b;
+        --danger: #44292b;
+        --shadow: 0 10px 46px #0002;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          14px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          'PingFang SC',
+          'Microsoft YaHei',
+          Arial,
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        cursor: pointer;
+        border: 0;
+        background: none;
+        padding: 0;
+        border-radius: 10px;
+        min-height: 44px;
+        transition:
+          background-color 0.15s,
+          color 0.15s,
+          border-color 0.15s;
+      }
+      button:hover:not(:disabled) {
+        background: var(--hover);
+      }
+      button:disabled {
+        opacity: 0.48;
+        cursor: default;
+      }
+      button:focus-visible,
+      summary:focus-visible,
+      a:focus-visible {
+        outline: 3px solid #fa672b85;
+        outline-offset: 2px;
+      }
+      input,
+      textarea,
+      select {
+        outline: none;
+        min-width: 0;
+        max-width: 100%;
+      }
+      h1,
+      h2,
+      h3,
+      h4,
+      p {
+        margin: 0;
+      }
+      svg {
+        flex: none;
+        vertical-align: middle;
+      }
+      svg.icon {
+        width: var(--sz, 20px);
+        height: var(--sz, 20px);
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.75;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      small,
+      .small {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .strong,
+      b {
+        font-weight: 600;
+      }
+      .ell {
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        overflow: hidden;
+        min-width: 0;
+      }
+      .row,
+      .between,
+      .actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .between {
+        justify-content: space-between;
+      }
+      .grow {
+        flex: 1;
+        min-width: 0;
+      }
+      .stack {
+        display: grid;
+        gap: 14px;
+        min-width: 0;
+      }
+      .wrap {
+        flex-wrap: wrap;
+      }
+      .ico {
+        width: 44px;
+        flex: none;
+        color: var(--muted);
+      }
+      .ico:hover {
+        color: var(--ink);
+      }
+      .btn,
+      .primary,
+      .destruct {
+        padding: 0 16px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      .btn {
+        border: 1px solid var(--edge);
+        background: var(--bg);
+      }
+      .primary,
+      .primary:hover:not(:disabled),
+      .destruct {
+        background: var(--accent);
+        color: white;
+      }
+      .primary:hover:not(:disabled) {
+        background: var(--hot);
+      }
+      .destruct,
+      .destruct:hover:not(:disabled) {
+        background: #c53b34;
+      }
+      .delete {
+        color: var(--red);
+      }
+      .delete:hover:not(:disabled) {
+        background: var(--danger);
+      }
+      .link {
+        color: var(--rust);
+        padding: 0 6px;
+        font-weight: 500;
+      }
+      .line {
+        height: 1px;
+        background: var(--line);
+        margin: 5px 0;
+      }
+      .pin {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        display: inline-block;
+        background: #28b87b;
+      }
+      .off {
+        background: var(--hint);
+      }
+      [hidden] {
+        display: none !important;
+      }
+      #app {
+        height: 100vh;
+        height: 100dvh;
+        display: flex;
+        overflow: hidden;
+      }
+      aside {
+        width: var(--rail);
+        flex: none;
+        background: var(--side);
+        border-right: 1px solid var(--line);
+        display: flex;
+        flex-direction: column;
+        padding: 0 16px;
+        z-index: 4;
+      }
+      .collapsed aside,
+      .mobile,
+      #veil {
+        display: none;
+      }
+      .brand {
+        height: 84px;
+        flex: none;
+        padding: 0 0 0 7px;
+      }
+      .brandName {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 22px;
+        letter-spacing: -0.85px;
+        font-weight: 700;
+        font-family: Arial, sans-serif;
+      }
+      .brand {
+        gap: 0;
+      }
+      #brand {
+        margin-right: auto;
+        gap: 7px;
+      }
+      .brand .ico:last-child {
+        margin-right: -6px;
+      }
+      .new {
+        width: 100%;
+        height: 46px;
+        font-size: 15px;
+        gap: 9px;
+        border-radius: 12px;
+        font-weight: 600;
+      }
+      .tabs {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        margin-top: 16px;
+        border-bottom: 1px solid var(--line);
+        padding-bottom: 8px;
+      }
+      .tabs button {
+        flex: 1;
+        color: var(--muted);
+        font-size: 13px;
+        position: relative;
+        z-index: 0;
+      }
+      .tabs button.active {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .tabs button.active:before {
+        content: '';
+        position: absolute;
+        inset: 5px 1px;
+        border-radius: 9px;
+        background: var(--hover);
+        z-index: -1;
+      }
+      #history {
+        overflow: auto;
+        flex: 1;
+        margin: 0 -6px;
+        padding: 0 6px 22px;
+        scrollbar-width: thin;
+        scrollbar-color: var(--edge) transparent;
+      }
+      .day {
+        font-size: 12px;
+        color: var(--hint);
+        padding: 18px 11px 6px;
+      }
+      .hist {
+        display: flex;
+        align-items: center;
+        position: relative;
+        border-radius: 10px;
+      }
+      .hist:hover,
+      .hist.current {
+        background: var(--hover);
+      }
+      .hist.current {
+        color: var(--rust);
+        background: var(--tone);
+      }
+      .hist .open {
+        padding: 0 11px;
+        justify-content: flex-start;
+        width: 100%;
+        gap: 11px;
+        min-width: 0;
+        letter-spacing: 0.1px;
+      }
+      .hist .open:hover {
+        background: none;
+      }
+      .hist .open .icon {
+        color: var(--hint);
+      }
+      .hist .open .voice {
+        color: var(--accent);
+      }
+      .hist .opt {
+        display: none;
+        position: absolute;
+        right: 0;
+        background: inherit;
+      }
+      .hist:is(:hover, :focus-within, .current) .opt {
+        display: flex;
+      }
+      .hist:is(:hover, :focus-within, .current) .open {
+        padding-right: 42px;
+      }
+      .profile {
+        flex: none;
+        border-top: 1px solid var(--line);
+        padding: 17px 2px max(17px, env(safe-area-inset-bottom)) 6px;
+      }
+      .profile .row {
+        text-align: left;
+        justify-content: flex-start;
+        gap: 11px;
+      }
+      .profile .small {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        margin-top: 2px;
+      }
+      .profile .ico {
+        margin-right: -4px;
+      }
+      main {
+        min-width: 0;
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        position: relative;
+      }
+      .top {
+        padding: 12px 24px;
+        height: 76px;
+        flex: none;
+        gap: 4px;
+      }
+      .top .row {
+        gap: 2px;
+        min-width: 0;
+      }
+      .top .pick {
+        padding: 0 10px;
+        gap: 8px;
+        min-width: 0;
+        font-size: 14px;
+      }
+      .top #agent {
+        font-size: 16px;
+        font-weight: 600;
+      }
+      #model {
+        min-width: 0;
+        max-width: 320px;
+        padding: 0 8px;
+        gap: 5px;
+        color: var(--muted);
+      }
+      .pick > .icon:last-child {
+        color: var(--hint);
+      }
+      .divider {
+        height: 17px;
+        width: 1px;
+        background: var(--edge);
+        flex: none;
+        margin: 0 4px;
+      }
+      .top .ico {
+        color: var(--ink);
+      }
+      .collapsed #expand {
+        display: inline-flex;
+      }
+      .bot-face {
+        display: inline-grid;
+        place-items: center;
+        background: var(--tone);
+        color: var(--rust);
+        width: 34px;
+        height: 34px;
+        border-radius: 11px;
+        flex: none;
+      }
+      .bot-face.blue {
+        background: #e5efff;
+        color: #2b60ad;
+      }
+      .bot-face.purple {
+        background: #f0eaff;
+        color: #734fbd;
+      }
+      .bot-face.teal {
+        background: #daf5ed;
+        color: #18705b;
+      }
+      .bot-face.gray {
+        background: var(--hover);
+        color: var(--muted);
+      }
+      .iconPicker {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .iconPicker label {
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: 44px;
+        height: 44px;
+        cursor: pointer;
+      }
+      .iconPicker input {
+        position: absolute;
+        inset: 0;
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        appearance: none;
+        border-radius: 14px;
+        cursor: pointer;
+      }
+      .iconPicker input:hover {
+        border: 1px solid var(--edge);
+      }
+      .iconPicker input:checked {
+        border: 2px solid var(--rust);
+      }
+      .iconPicker input:focus-visible {
+        outline: 2px solid var(--ink);
+        outline-offset: 2px;
+      }
+      #network {
+        text-align: center;
+        background: var(--tone);
+        color: var(--rust);
+        padding: 9px 14px;
+        font-size: 13px;
+      }
+      .stage {
+        min-height: 0;
+        flex: 1;
+        position: relative;
+        display: flex;
+        flex-direction: column;
+      }
+      .welcome .stage {
+        overflow: auto;
+      }
+      .center {
+        width: min(var(--width), calc(100% - 64px));
+        margin-inline: auto;
+      }
+      .welcome .center {
+        margin-block: auto;
+        padding: 12px 0 48px;
+      }
+      .hero {
+        text-align: center;
+        margin: 0 auto 35px;
+      }
+      .plane {
+        width: 216px;
+        height: 123px;
+        display: block;
+        margin: 0 auto 13px;
+        overflow: visible;
+      }
+      .hero h1 {
+        font-size: clamp(30px, 2.6vw, 38px);
+        line-height: 1.42;
+        letter-spacing: -1.1px;
+        font-weight: 650;
+      }
+      .composer {
+        padding: 16px 15px 12px;
+        border: 1px solid var(--edge);
+        border-radius: 23px;
+        box-shadow: var(--shadow);
+        background: var(--bg);
+        transition: border-color 0.2s;
+        position: relative;
+      }
+      .composer:focus-within {
+        border-color: #ee9c7e;
+      }
+      .composer textarea {
+        border: 0;
+        background: none;
+        display: block;
+        width: 100%;
+        font-size: 16px;
+        line-height: 26px;
+        height: 64px;
+        max-height: min(25vh, 226px);
+        padding: 2px 6px;
+        resize: none;
+        scrollbar-width: thin;
+      }
+      .welcome textarea {
+        height: 81px;
+      }
+      textarea::placeholder,
+      input::placeholder {
+        color: var(--hint);
+      }
+      .composeBar {
+        margin-top: 5px;
+        gap: 4px;
+      }
+      .composeBar .row {
+        gap: 1px;
+      }
+      .composeBar .row:first-child {
+        min-width: 0;
+      }
+      .composeBar .row:last-child,
+      .composeBar .tool {
+        flex: none;
+      }
+      .composeBar .ico {
+        color: var(--muted);
+        border-radius: 50%;
+      }
+      .composeBar .tool {
+        padding: 0 9px;
+        gap: 7px;
+        color: var(--muted);
+      }
+      #send {
+        border-radius: 50%;
+        color: white;
+        background: var(--accent);
+        width: 44px;
+        margin-left: 7px;
+      }
+      #send:hover {
+        background: var(--hot);
+      }
+      #send.stopping {
+        background: var(--ink);
+        color: var(--bg);
+      }
+      .suggestions {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 14px;
+        margin-top: 25px;
+      }
+      .idea {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        padding: 16px 17px 15px;
+        gap: 11px;
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        text-align: left;
+        background: var(--bg);
+        box-shadow: 0 2px 4px #21212503;
+        transition:
+          transform 0.18s,
+          border-color 0.18s;
+      }
+      .idea:hover:not(:disabled) {
+        border-color: var(--edge);
+        transform: translateY(-2px);
+        background: var(--side);
+      }
+      .idea .between {
+        width: 100%;
+        font-weight: 500;
+        font-size: 15px;
+      }
+      .idea .icon {
+        color: var(--hint);
+      }
+      .note {
+        font-size: 12px;
+        color: var(--hint);
+        text-align: center;
+        flex: none;
+        padding: 14px 12px max(19px, env(safe-area-inset-bottom));
+      }
+      .welcome :is(#messages, #jump),
+      main:not(.welcome) :is(.hero, .suggestions) {
+        display: none !important;
+      }
+      #messages {
+        overflow: auto;
+        flex: 1;
+        min-height: 0;
+        scrollbar-width: thin;
+        overscroll-behavior: contain;
+        padding: 14px 0 22px;
+      }
+      .message {
+        margin: 0 0 30px;
+        overflow-wrap: anywhere;
+        line-height: 1.85;
+        font-size: 15.5px;
+      }
+      .msg-head {
+        font-size: 14px;
+        gap: 9px;
+        margin-bottom: 10px;
+      }
+      .answer {
+        padding-left: 43px;
+      }
+      .prose {
+        white-space: pre-wrap;
+      }
+      .prose code {
+        background: var(--soft);
+        border-radius: 6px;
+        padding: 2px 5px;
+        font-size: 0.9em;
+      }
+      .prose .heading {
+        font-size: 1.12em;
+        display: inline-block;
+        margin-top: 7px;
+      }
+      .codeBox {
+        background: var(--soft);
+        border: 1px solid var(--line);
+        border-radius: 13px;
+        overflow: hidden;
+        margin: 10px 0;
+        white-space: normal;
+      }
+      .codeBox .between {
+        border-bottom: 1px solid var(--line);
+        padding: 0 12px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      pre {
+        white-space: pre;
+        overflow: auto;
+        font:
+          13px/1.8 Consolas,
+          monospace;
+        margin: 0;
+        padding: 14px;
+      }
+      .mine {
+        margin-left: auto;
+        width: fit-content;
+        max-width: 85%;
+        background: var(--soft);
+        border-radius: 19px 19px 5px 19px;
+        padding: 11px 17px;
+        white-space: pre-wrap;
+      }
+      .msgActions {
+        display: flex;
+        gap: 0;
+        margin: 3px 0 0 -12px;
+      }
+      .msgActions button {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .call,
+      .notice {
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        margin: 10px 0;
+        padding: 12px 16px;
+        background: var(--side);
+        font-size: 14px;
+      }
+      .notice {
+        margin: 0;
+        overflow-wrap: anywhere;
+        line-height: 1.7;
+      }
+      .call p {
+        margin: 6px 0;
+      }
+      .call .actions {
+        margin-top: 10px;
+      }
+      summary {
+        cursor: pointer;
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 44px;
+      }
+      .warn {
+        color: var(--rust);
+        background: var(--tone);
+        border-color: transparent;
+      }
+      .status {
+        color: var(--rust);
+        font-size: 13px;
+        margin-top: 7px;
+      }
+      #jump {
+        position: absolute;
+        bottom: calc(var(--box, 150px) + 12px);
+        left: 50%;
+        transform: translateX(-50%);
+        background: var(--bg);
+        box-shadow: var(--shadow);
+        border: 1px solid var(--edge);
+        border-radius: 50%;
+        z-index: 1;
+      }
+      .locked {
+        background: var(--soft);
+        color: var(--muted);
+        text-align: center;
+        border-radius: 16px;
+        padding: 15px 14px;
+      }
+      .locked .link {
+        margin-left: 8px;
+      }
+      #photos {
+        display: flex;
+        gap: 10px;
+        overflow: auto;
+      }
+      .thumb {
+        position: relative;
+        flex: none;
+        margin: 4px 0 10px;
+      }
+      .thumb img,
+      .mine img {
+        display: block;
+        width: 76px;
+        height: 76px;
+        object-fit: cover;
+        border-radius: 12px;
+      }
+      .thumb .ico {
+        position: absolute;
+        width: 44px;
+        right: -10px;
+        top: -10px;
+        color: white;
+        background: radial-gradient(circle, #252525 38%, transparent 40%);
+      }
+      .mine img {
+        width: min(180px, 50vw);
+        height: auto;
+        max-height: 240px;
+      }
+      .mine .row {
+        flex-wrap: wrap;
+      }
+      #mic[aria-pressed='true'] {
+        color: var(--red);
+        background: var(--danger);
+      }
+      /* 浮层与设置共用一套控件 */
+      dialog {
+        border: 1px solid var(--line);
+        background: var(--bg);
+        color: var(--ink);
+        border-radius: 21px;
+        padding: 0;
+        width: min(480px, calc(100% - 32px));
+        max-width: none;
+        max-height: 90dvh;
+        box-shadow: 0 24px 100px #18192226;
+        overflow: hidden;
+      }
+      dialog::backdrop {
+        background: rgba(19, 20, 26, 0.32);
+      }
+      dialog[open] {
+        display: flex;
+        flex-direction: column;
+      }
+      dialog.pop {
+        position: fixed;
+        margin: 0;
+        width: 285px;
+        border-radius: 15px;
+        box-shadow:
+          0 10px 42px #1616231c,
+          0 2px 8px #00000008;
+        max-height: min(520px, 85dvh);
+        overflow: auto;
+        padding: 6px;
+      }
+      dialog.pop::backdrop {
+        background: transparent;
+      }
+      .menuTitle {
+        padding: 10px 11px 6px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .item {
+        width: 100%;
+        padding: 6px 10px;
+        text-align: left;
+        justify-content: flex-start;
+        gap: 11px;
+        min-height: 46px;
+        flex: none;
+        overflow-wrap: anywhere;
+      }
+      .item .icon:last-child:not(:first-child) {
+        margin-left: auto;
+      }
+      .item .check {
+        color: var(--accent);
+      }
+      .item small {
+        display: block;
+        margin-top: 1px;
+      }
+      .item.selected {
+        background: var(--soft);
+      }
+      .dhead,
+      .dfoot {
+        flex: none;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        padding: 13px 22px;
+        border-bottom: 1px solid var(--line);
+      }
+      .dhead h2 {
+        font-size: 18px;
+        flex: 1;
+      }
+      .dhead .ico:last-child {
+        margin-right: -10px;
+      }
+      .dfoot {
+        justify-content: flex-end;
+        border: 0;
+        border-top: 1px solid var(--line);
+        padding-block: 15px;
+      }
+      .body {
+        padding: 22px;
+        overflow: auto;
+        min-height: 0;
+        overscroll-behavior: contain;
+        overflow-wrap: anywhere;
+      }
+      .body p {
+        line-height: 1.8;
+      }
+      .field {
+        display: grid;
+        gap: 6px;
+        min-width: 0;
+      }
+      .field > span:first-child {
+        font-weight: 500;
+      }
+      .input {
+        width: 100%;
+        border: 1px solid var(--edge);
+        background: var(--bg);
+        border-radius: 10px;
+        padding: 10px 12px;
+        min-height: 44px;
+        line-height: 1.55;
+      }
+      .input:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px var(--tone);
+      }
+      textarea.input {
+        resize: vertical;
+      }
+      .input[aria-invalid='true'] {
+        border-color: var(--red);
+      }
+      .error {
+        font-size: 13px;
+        color: var(--red);
+      }
+      .error:empty {
+        display: none;
+      }
+      .pair {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .tick {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 44px;
+        cursor: pointer;
+      }
+      .tick input {
+        width: 17px;
+        height: 17px;
+        accent-color: var(--accent);
+        flex: none;
+      }
+      .chips {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 8px;
+        line-height: 20px;
+        border-radius: 7px;
+        background: var(--soft);
+        font-size: 12px;
+        color: var(--muted);
+        font-weight: 400;
+        overflow-wrap: anywhere;
+      }
+      .chip.on {
+        color: var(--green);
+        background: var(--mint);
+      }
+      .chip.orange {
+        color: var(--rust);
+        background: var(--tone);
+      }
+      dialog.wide {
+        width: min(590px, calc(100% - 32px));
+      }
+      dialog.settings {
+        width: min(930px, calc(100% - 48px));
+        height: min(700px, 90dvh);
+      }
+      .settingsWrap {
+        display: flex;
+        min-height: 0;
+        flex: 1;
+      }
+      .settingsNav {
+        width: 218px;
+        flex: none;
+        background: var(--side);
+        padding: 22px 14px;
+        border-right: 1px solid var(--line);
+      }
+      .settingsNav h2 {
+        font-size: 20px;
+        padding: 0 13px;
+        margin-bottom: 20px;
+      }
+      .settingsNav .item {
+        padding-left: 12px;
+        margin-bottom: 4px;
+        color: var(--muted);
+      }
+      .settingsNav .selected {
+        background: var(--hover);
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .settingsPanel {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        flex: 1;
+      }
+      .settingsPanel .body {
+        padding: 24px 28px;
+      }
+      .settingsPanel .dhead {
+        padding: 16px 28px;
+      }
+      .block {
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        min-width: 0;
+      }
+      .block > div {
+        padding: 15px 16px;
+      }
+      .block > div + div {
+        border-top: 1px solid var(--line);
+      }
+      .section {
+        margin-top: 8px;
+        font-size: 15px;
+      }
+      .section:first-child {
+        margin: 0;
+      }
+      .config {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+      }
+      .config .bot-face {
+        width: 40px;
+        height: 40px;
+      }
+      .config small {
+        display: block;
+        margin-top: 3px;
+      }
+      .config .chips {
+        margin-top: 7px;
+      }
+      .config .row {
+        gap: 2px;
+      }
+      .config .ico {
+        width: 44px;
+      }
+      .block .tick + .tick {
+        border-top: 1px solid var(--line);
+      }
+      .modelRow {
+        padding: 5px 0;
+      }
+      .modelRow .tick {
+        font-size: 13px;
+      }
+      .info {
+        font-size: 13px;
+        color: var(--muted);
+        line-height: 1.75;
+        overflow-wrap: anywhere;
+      }
+      .guide {
+        padding-left: 20px;
+        line-height: 1.9;
+        margin: 0;
+      }
+      .guide li {
+        margin: 8px 0;
+      }
+      .preview {
+        width: auto;
+        background: transparent;
+        border: 0;
+      }
+      .preview img {
+        max-width: 94vw;
+        max-height: 80dvh;
+        object-fit: contain;
+      }
+      .preview .ico {
+        position: absolute;
+        right: 6px;
+        top: 6px;
+        background: #111b;
+        color: white;
+      }
+      .empty {
+        text-align: center;
+        color: var(--muted);
+        padding: 34px 6px;
+      }
+      .toast {
+        position: fixed;
+        bottom: max(36px, env(safe-area-inset-bottom));
+        left: 50%;
+        transform: translateX(-50%);
+        width: max-content;
+        max-width: 90vw;
+        border-radius: 13px;
+        padding: 12px 20px;
+        background: var(--ink);
+        color: var(--bg);
+        box-shadow: var(--shadow);
+        z-index: 12;
+        pointer-events: none;
+      }
+      .searchBox {
+        margin-bottom: 12px;
+      }
+      .login {
+        width: 100%;
+        height: 100%;
+        max-height: none;
+        border: 0;
+        border-radius: 0;
+        background: var(--side);
+        overflow: auto;
+      }
+      .login .brandName {
+        justify-content: center;
+        margin-bottom: 26px;
+      }
+      .loginCard {
+        margin: auto;
+        width: min(400px, calc(100% - 36px));
+        background: var(--bg);
+        border-radius: 22px;
+        padding: 32px;
+        box-shadow: var(--shadow);
+      }
+      .loginCard h2 {
+        text-align: center;
+        font-size: 21px;
+      }
+      .loginCard p {
+        text-align: center;
+      }
+      @media (max-width: 1050px) {
+        :root {
+          --rail: 238px;
+        }
+        .center {
+          width: calc(100% - 48px);
+          max-width: var(--width);
+        }
+        .suggestions {
+          gap: 10px;
+        }
+        .idea {
+          padding: 14px 12px;
+        }
+        .top {
+          padding-inline: 14px;
+        }
+      }
+      @media (max-width: 850px) {
+        .desktop {
+          display: none !important;
+        }
+        .mobile {
+          display: inline-flex;
+        }
+        aside,
+        .collapsed aside {
+          display: none;
+        }
+        .drawer aside {
+          display: flex;
+          position: absolute;
+          inset: 0 auto 0 0;
+          width: min(86vw, 300px);
+          padding-top: env(safe-area-inset-top);
+        }
+        .drawer #veil {
+          display: block;
+          position: absolute;
+          inset: 0;
+          background: #15161a55;
+          z-index: 3;
+          border-radius: 0;
+        }
+        .top {
+          height: calc(64px + env(safe-area-inset-top));
+          padding: env(safe-area-inset-top) 10px 0;
+        }
+        .top #agent {
+          font-size: 15px;
+        }
+        .top .pick {
+          padding: 0 6px;
+        }
+        .settingsNav {
+          width: 190px;
+          padding-inline: 9px;
+        }
+        .settingsPanel .body {
+          padding: 20px;
+        }
+      }
+      @media (max-width: 680px) {
+        .top {
+          gap: 0;
+          padding-inline: 4px;
+        }
+        #model .upstream,
+        .top #theme {
+          display: none;
+        }
+        .top .choices {
+          flex: 1;
+          justify-content: center;
+        }
+        .top #agent {
+          font-size: 15px;
+          gap: 5px;
+          padding: 0 4px;
+        }
+        #model {
+          font-size: 13px;
+          padding: 0 4px;
+        }
+        .center {
+          width: calc(100% - 28px);
+        }
+        .welcome .center {
+          display: flex;
+          flex-direction: column;
+          flex: 1;
+          padding: 8px 0 0;
+        }
+        .hero {
+          margin: auto;
+          padding: 16px 0 26px;
+        }
+        .plane {
+          width: 180px;
+          height: 104px;
+          margin-bottom: 10px;
+        }
+        .hero h1 {
+          font-size: 27px;
+        }
+        .suggestions {
+          grid-template-columns: 1fr 1fr;
+          margin: 0 auto auto;
+          width: min(100%, 430px);
+          gap: 10px;
+          padding-bottom: 24px;
+        }
+        .idea {
+          flex-direction: row;
+          align-items: center;
+          gap: 9px;
+          padding: 14px 10px;
+          border-radius: 14px;
+        }
+        .idea > svg {
+          width: 26px;
+          height: 26px;
+        }
+        .idea .between {
+          font-size: 14px;
+          gap: 4px;
+        }
+        .idea .icon {
+          --sz: 15px !important;
+        }
+        .composer {
+          border-radius: 19px;
+          padding: 11px 9px 8px;
+        }
+        .composer textarea,
+        .welcome textarea {
+          height: 52px;
+        }
+        .composeBar {
+          margin-top: 1px;
+        }
+        .note {
+          font-size: 11px;
+          padding: 9px 8px max(10px, env(safe-area-inset-bottom));
+        }
+        #dock {
+          order: 3;
+          position: sticky;
+          bottom: 0;
+          background: var(--bg);
+          z-index: 1;
+        }
+        .message {
+          font-size: 15px;
+        }
+        .answer {
+          padding-left: 0;
+        }
+        .mine {
+          max-width: 92%;
+        }
+        .msg-head {
+          margin-bottom: 8px;
+        }
+        .settingsWrap {
+          flex-direction: column;
+        }
+        dialog.settings {
+          width: 100%;
+          height: 100dvh;
+          max-height: 100dvh;
+          border: 0;
+          border-radius: 0;
+        }
+        .settingsNav {
+          display: flex;
+          align-items: center;
+          gap: 4px;
+          width: 100%;
+          padding: 6px 12px;
+          background: var(--side);
+          overflow: auto;
+          border: none;
+          border-bottom: 1px solid var(--line);
+          order: 1;
+          scrollbar-width: none;
+        }
+        .settingsNav h2,
+        .settingsNav .icon {
+          display: none;
+        }
+        .settingsNav .item {
+          margin: 0;
+          white-space: nowrap;
+          width: auto;
+          padding: 0 12px;
+          min-height: 44px;
+        }
+        .settingsPanel {
+          display: contents;
+        }
+        .settingsPanel .dhead {
+          padding: calc(8px + env(safe-area-inset-top)) 16px 8px;
+        }
+        .settingsPanel .body {
+          order: 2;
+          flex: 1;
+          padding: 16px 14px max(24px, env(safe-area-inset-bottom));
+        }
+        .block > div {
+          padding: 12px;
+        }
+        .config {
+          gap: 8px;
+        }
+        .config .bot-face {
+          width: 32px;
+          height: 32px;
+        }
+        .config .row {
+          flex-direction: column;
+        }
+        .pair {
+          grid-template-columns: 1fr;
+        }
+        .input {
+          font-size: 16px;
+        }
+        dialog:not(.settings, .login, .preview) {
+          margin: auto auto 0;
+          top: auto !important;
+          bottom: 0 !important;
+          left: 0 !important;
+          right: 0 !important;
+          width: 100%;
+          border-radius: 21px 21px 0 0;
+          padding-bottom: env(safe-area-inset-bottom);
+          border-bottom: 0;
+        }
+        dialog.pop::backdrop {
+          background: #16171d55;
+        }
+        dialog.pop {
+          padding: 10px 12px 16px;
+          max-height: 80dvh;
+        }
+        dialog.pop:before {
+          content: '';
+          display: block;
+          background: var(--edge);
+          width: 40px;
+          height: 4px;
+          flex: none;
+          margin: 0 auto 9px;
+          border-radius: 4px;
+        }
+        .body {
+          padding: 18px 16px;
+        }
+        .dhead,
+        .dfoot {
+          padding: 11px 16px;
+        }
+        .actions .btn,
+        .actions .primary {
+          padding-inline: 12px;
+        }
+        .modelRow {
+          flex-wrap: wrap;
+        }
+        .modelRow .input {
+          flex-basis: 100%;
+        }
+        .searchBox {
+          font-size: 16px;
+        }
+      }
+      @media (max-height: 710px) and (min-width: 681px) {
+        .welcome .center {
+          padding-block: 16px;
+        }
+        .plane {
+          height: 90px;
+          margin-bottom: 8px;
+        }
+        .hero {
+          margin-bottom: 24px;
+        }
+        .suggestions {
+          margin-top: 18px;
+        }
+        .brand {
+          height: 68px;
+        }
+      }
+      @media (max-width: 680px) and (max-height: 540px) {
+        .hero,
+        .suggestions {
+          display: none;
+        }
+        #dock {
+          margin-top: auto;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+        }
+      }
+      .primary {
+        background: #ce461a;
+      }
+      .primary:hover:not(:disabled) {
+        background: #b83e16;
+      }
+      @media (max-width: 680px) {
+        .hero {
+          margin-bottom: 6px;
+        }
+        .suggestions {
+          margin-top: 0;
+        }
+        .loginCard {
+          padding: 24px;
+        }
+        .settingsNav {
+          scrollbar-width: thin;
+        }
+        .settingsNav .selected {
+          background: var(--tone);
+          color: var(--rust);
+        }
+      }
+      @media (max-width: 460px) {
+        .composeBar .tool {
+          padding: 0;
+          width: 44px;
+        }
+        .composeBar .tool span,
+        .composeBar .tool .icon:last-child {
+          display: none;
+        }
+        .composeBar .divider {
+          margin: 0 1px;
+        }
+      }
+      @media (max-width: 360px) {
+        .idea {
+          gap: 5px;
+          padding-inline: 7px;
+        }
+        .idea .between {
+          font-size: 13px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <button id="veil" aria-label="关闭历史栏" onclick="sidebar(false)"></button>
+      <aside aria-label="会话历史">
+        <div class="brand between">
+          <div class="brandName" id="brand"></div>
+          <button class="ico" data-icon="search" aria-label="搜索对话" aria-keyshortcuts="Control+k Meta+k" onclick="searchChats()"></button>
+          <button class="ico" data-icon="panel" aria-label="收起历史栏" onclick="sidebar(false)"></button>
+        </div>
+        <button class="primary new" onclick="newChat()">
+          <span data-icon="edit"></span>
+          新建对话
+        </button>
+        <nav class="tabs" id="tabs" aria-label="会话来源"></nav>
+        <div id="history"></div>
+        <div class="profile between">
+          <button class="row grow" onclick="accountMenu(this)" aria-label="个人空间菜单">
+            <svg width="39" height="39" viewBox="0 0 44 44" aria-hidden="true">
+              <clipPath id="avatar"><circle cx="22" cy="22" r="22" /></clipPath>
+              <g clip-path="url(#avatar)">
+                <path fill="#ffdbaf" d="M0 0h44v44H0z" />
+                <path d="M4 46q3-13 15-13h7q12 1 15 13" fill="#6687bb" stroke="#252329" stroke-width="1.5" />
+                <path
+                  fill="#ffead3"
+                  stroke="#252329"
+                  stroke-width="1.5"
+                  d="M17 28v6q6 6 10 0v-6M12 20q-5-2-3 4 1 3 4 3c3 10 19 9 20-2l-1-12-16-2z"
+                />
+                <path fill="#292627" d="M10 20Q5 9 16 7q6-6 13-1 8 1 5 10l-4-4q-3 6-12 5l2-3-6 5v5h-2z" />
+                <g fill="none" stroke="#252329" stroke-width="1.35">
+                  <circle cx="20" cy="22" r="4.5" />
+                  <circle cx="31" cy="21.2" r="4.3" />
+                  <path d="m14 21 2 1m8 0 3-.5m-5 7q3 2 5-1M20 21v2m11-3v2" />
+                </g>
+              </g>
+            </svg>
+            <span>
+              <b>个人空间</b>
+              <span class="small" id="access"></span>
+            </span>
+          </button>
+          <button class="ico" data-icon="settings" aria-label="设置" onclick="settings()"></button>
+        </div>
+      </aside>
+      <main class="welcome">
+        <header class="top between">
+          <button
+            class="ico mobile"
+            id="expand"
+            data-icon="panel"
+            aria-label="展开历史栏"
+            onclick="sidebar(true)"
+          ></button>
+          <div class="row choices">
+            <button id="agent" class="pick" onclick="assistantMenu(this)"></button>
+          </div>
+          <div class="grow desktop"></div>
+          <div class="row">
+            <button id="theme" class="ico" onclick="toggleTheme()"></button>
+            <button class="ico mobile" data-icon="edit" aria-label="新建对话" onclick="newChat()"></button>
+            <button class="ico" data-icon="more" aria-label="更多操作" onclick="moreMenu(this)"></button>
+          </div>
+        </header>
+        <div id="network" role="status" hidden></div>
+        <div class="stage">
+          <div id="messages" aria-label="聊天内容"></div>
+          <button id="jump" class="ico" data-icon="down" aria-label="回到底部" hidden onclick="bottom()"></button>
+          <div class="center">
+            <div class="hero">
+              <svg
+                class="plane"
+                viewBox="0 0 224 126"
+                fill="none"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  d="M6 95c22 24 68 16 72-5 4-20-27-17-24 2 4 28 46 22 66-5"
+                  stroke="currentColor"
+                  stroke-dasharray="4 6"
+                  stroke-width="2.1"
+                />
+                <g stroke="#2b2625" stroke-width="2.6">
+                  <path d="M82 50 186 13l-33 86-25-23-17 12-4-27Z" fill="#ff7848" />
+                  <path d="m108 61 78-48-68 56-7 19Z" fill="#ffd3b6" />
+                  <path d="m111 88 7-19 11 7Z" fill="#ac4524" />
+                  <path d="M118 69 186 13l-33 86Z" fill="#ff6433" />
+                  <path d="m82 50 104-37-78 48Z" fill="#ff9163" />
+                </g>
+                <path d="m130 65 43-40M94 50l54-20" stroke="#ffddbe" stroke-width="2.2" />
+                <path d="m150 89 9-8m-6 4 9-10m-17 10 6-5" stroke="#b63e20" stroke-width="1.5" />
+                <path d="m62 59 15 6m-7-18 3 1m103 39 5-12m-4 22 7-17" stroke="currentColor" stroke-width="2" />
+                <path
+                  d="M55 12q1 10 10 11-9 2-10 11-2-9-10-11 9-2 10-11Z"
+                  fill="#ffbd45"
+                  stroke="#342920"
+                  stroke-width="1.8"
+                />
+                <path
+                  d="M202 54q1 7 7 8-6 1-7 8-1-7-7-8 6-1 7-8Z"
+                  fill="#ffb744"
+                  stroke="#342920"
+                  stroke-width="1.7"
+                />
+                <path
+                  stroke="currentColor"
+                  stroke-width="2"
+                  d="M99 12v9m-4.5-4.5h9M28 60v7m-3.5-3.5h7m101 41v7m-3.5-3.5h7"
+                />
+                <circle cx="192" cy="106" r="2.3" fill="#ff7848" />
+              </svg>
+              <h1>今天想聊点什么？</h1>
+            </div>
+            <div id="dock">
+              <div id="locked" class="locked" hidden></div>
+              <div class="composer" id="composer">
+                <div id="photos"></div>
+                <textarea id="draft" aria-label="消息输入框" rows="1" placeholder="给通用助手发送消息…"></textarea>
+                <div class="between composeBar">
+                  <div class="row">
+                    <button class="ico" data-icon="image" aria-label="添加图片" onclick="chooseImage()"></button>
+                    <input
+                      hidden
+                      id="upload"
+                      type="file"
+                      multiple
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                    />
+                    <button class="tool" id="tools" aria-label="工具" title="工具" onclick="toolMenu(this)"></button>
+                    <span class="divider"></span>
+                    <button id="model" class="pick" onclick="modelMenu(this)"></button>
+                  </div>
+                  <div class="row">
+                    <button class="ico" id="mic" data-icon="mic" aria-label="语音输入" aria-pressed="false" onclick="voice()"></button>
+                    <button id="send" aria-label="发送" onclick="send()"></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="suggestions" id="ideas"></div>
+          </div>
+        </div>
+        <footer class="note">AI 可能会犯错，请核实重要信息。</footer>
+      </main>
+    </div>
+    <script>
+      'use strict';
+      // 图标统一使用 24 像素坐标，插画与资源均内嵌。
+      const paths = {
+        panel: 'M5 3.5h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2M9 4v16',
+        edit: 'M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6M18 3a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4z',
+        search: 'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5',
+        settings:
+          'm9 4 1-2h4l1 2 2 1.2 2.3-.2 2 3.5-1.3 2V13l1.3 2.5-2 3.5-2.3-.2L15 20l-1 2h-4l-1-2-2-1.2-2.3.2-2-3.5L4 13v-2.5l-1.3-2 2-3.5 2.3.2ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Z',
+        chat: 'M21 11.5a9 8.5 0 0 1-13 7.6L3 21l1.6-4.8A9 8.5 0 1 1 21 11.5Z',
+        wave: 'M3 10v4m4.5-9v14M12 2v20m4.5-15v10M21 10v4',
+        more: 'M5 12a.8.8 0 1 0 0 .1M12 12a.8.8 0 1 0 0 .1M19 12a.8.8 0 1 0 0 .1',
+        sun: 'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
+        moon: 'M21 13A9 9 0 1 1 11 3a7.5 7.5 0 0 0 10 10Z',
+        bot: 'M12 7V3H9M7 7h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3ZM9 12v3m6-3v3M2 12v3m20-3v3',
+        chev: 'm6 9 6 6 6-6',
+        right: 'm9 6 6 6-6 6',
+        up: 'M12 20V4m-7 7 7-7 7 7',
+        down: 'M12 4v16m-7-7 7 7 7-7',
+        arrow: 'M6 18 18 6M7 6h11v11',
+        image:
+          'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM3 17l5-5 8 9m-3-4 4-4 4 4M16.5 8.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z',
+        mic: 'M9 5a3 3 0 0 1 6 0v7a3 3 0 1 1-6 0ZM5 10v2a7 7 0 0 0 14 0v-2M12 19v3',
+        tools: 'M3 4h6v6H3zM3 15h6v6H3zm11 0h6v6h-6zm3.5-13 4.5 4.5-4.5 4.5L13 6.5z',
+        check: 'm5 12 4 4L19 6',
+        close: 'm6 6 12 12M6 18 18 6',
+        plus: 'M5 12h14M12 5v14',
+        pen: 'm3 21 5-1L21 7l-4-4L4 16Zm11-15 4 4',
+        trash: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+        copy: 'M9 9h12v12H9zM5 15H3V3h12v2',
+        retry: 'M3 11a9 9 0 1 1 2 7m-2-14v7h7',
+        lock: 'M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2ZM7 10V7a5 5 0 0 1 10 0v3m-5 4v3',
+        server: 'M3 4h18v6H3zM3 14h18v6H3zM7 7h1m-1 10h1',
+        code: 'm7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
+        book: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1Zm0 0v14',
+        calendar: 'M4 5h16v16H4zM4 10h16M8 3v4m8-4v4m-8 7h3m-3 3h7',
+        download: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
+        monitor: 'M3 4h18v13H3zM12 17v4m-5 0h10',
+        exit: 'M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5',
+        info: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 11v5m0-9v.5',
+        stop: 'M6 6h12v12H6z',
+        globe: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM2 12h20M12 2q-10 10 0 20 10-10 0-20Z',
+        key: 'M14 13a6 6 0 1 0-3-3l-9 9v3h4l2-2v-2h2zM17 7h.1',
+      };
+      const $ = (s) => document.querySelector(s),
+        all = (s, root = document) => [...root.querySelectorAll(s)];
+      const esc = (s) =>
+        String(s ?? '').replace(
+          /[&<>"']/g,
+          (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+        );
+      const icon = (name, size = 20) =>
+        `<svg class="icon ${name === 'wave' ? 'voice' : ''}" style="--sz:${size}px" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}" ${name === 'stop' ? 'fill="currentColor"' : ''}/></svg>`;
+      const ib = (name, label, action, cls = '') =>
+        `<button class="ico ${cls}" title="${esc(label)}" aria-label="${esc(label)}" onclick="${action}">${icon(name, 18)}</button>`;
+      const logo = `<svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M4 16C4 7 10 2 19 2c8.7 0 15 6 15 14.5S27.7 31 19 31c-2.6 0-4.5-.3-6.5-1.1l-8 3.6c-1.1.5-2-.2-1.6-1.6l2.8-8A16 16 0 0 1 4 16Z" fill="#fc602e"/><path d="m17 9-4 12h11" stroke="white" stroke-width="4.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="24" cy="12" r="2.4" fill="white"/></svg>LiteChat`;
+      $('#brand').innerHTML = logo;
+      all('[data-icon]').forEach((b) => {
+        b.innerHTML = icon(b.dataset.icon, 21);
+        if (b.ariaLabel) b.title = b.ariaLabel;
+      });
+      const ideas = [
+        [
+          '帮我写作',
+          '帮我写一封简洁、友好的邮件，内容是：',
+          `<g transform="rotate(10 18 18)"><path d="M11 23 25 4q2-3 6 0t2 6L18 28l-9 4z" fill="#ffad76"/><path d="m11 23 7 5-9 4z" fill="#ffdfb6"/><path d="m23 7 8 6 2-3q2-3-2-6t-6 0z" fill="#ff7956"/><path d="m14.5 25 11-14M9 32l2-4 2 2Z" fill="#322b28"/></g><path d="M3 32h5m8 0h10"/>`,
+        ],
+        [
+          '编写代码',
+          '请帮我用 JavaScript 实现以下功能，并解释关键代码：',
+          `<rect x="3" y="5" width="30" height="26" rx="5" fill="#8fbcff" transform="rotate(-6 18 18)"/><path d="m3 13 29-3M8 9h.2m3.6-.4h.2M14 17l-5 4 5 3m9-8 5 3-4 4m-5-8-2 10"/>`,
+        ],
+        [
+          '头脑风暴',
+          '请针对以下主题，提供 5 个不同角度的创意：',
+          `<path d="M15 27c0-6-6-6-6-13a10 10 0 0 1 20 0c0 7-7 8-7 13Z" fill="#ffce50"/><path d="m15 27 7-1-1 5-3 2-3-2z" fill="#ffe9b6"/><path d="m17 26-1-10 3 2 3-3-2 11M3 15h2m-1-9 3 2m20 17 3 2m1-6 3 1M12 12q.5-3 4-4"/>`,
+        ],
+        [
+          '制定计划',
+          '请帮我制定一份可执行的计划，目标是：',
+          `<g transform="rotate(7 18 18)"><rect x="5" y="6" width="27" height="26" rx="4" fill="#a2e3c9"/><path d="M5 13h27M12 3v6m13-6v6M11 19h2m4 0h2m5 0h2m-15 6h2m4 0h2m5 0h2"/></g>`,
+        ],
+      ];
+      $('#ideas').innerHTML = ideas
+        .map(
+          ([title, , art], i) =>
+            `<button class="idea" onclick="suggest(${i})"><svg width="34" height="34" viewBox="0 0 36 36" fill="none" stroke="#292728" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${art}</svg><span class="between">${title}${icon('arrow', 17)}</span></button>`,
+        )
+        .join('');
+      // 单文件原型只在内存中保存示例配置与会话，不请求外部服务。
+      let seq = 100;
+      const uid = () => `id${++seq}`;
+      const model = (id, name, vision = true, tools = true) => ({ id, name, vision, tools });
+      let providers = [
+        {
+          id: 'p1',
+          name: 'OpenAI',
+          url: 'https://api.openai.com/v1',
+          key: true,
+          models: [model('m1', 'GPT-4o'), model('m2', 'GPT-4o mini'), model('m3', 'GPT-4.1')],
+        },
+        {
+          id: 'p2',
+          name: '本地服务',
+          url: 'http://192.168.1.20:8000/v1',
+          key: false,
+          models: [model('m4', 'Qwen3-8B', false, false), model('m5', 'GPT-4o', true, false)],
+        },
+      ];
+      let services = [
+        {
+          id: 's1',
+          name: '日历',
+          kind: 'http',
+          endpoint: 'https://calendar.example.com/mcp',
+          key: true,
+          enabled: true,
+          tools: ['查看日程', '创建日程'],
+        },
+        {
+          id: 's2',
+          name: '本地笔记',
+          kind: 'stdio',
+          cmd: 'node',
+          args: 'notes.js',
+          env: false,
+          enabled: true,
+          tools: ['搜索笔记', '保存笔记'],
+        },
+      ];
+      let agents = [
+        {
+          id: 'a1',
+          name: '通用助手',
+          model: 'm1',
+          prompt: '用简明、自然的中文回答问题，优先给出可操作的建议。',
+          icon: 'bot',
+          color: '',
+          web: 'manual',
+          siri: 'manual',
+          allow: ['s1:0', 's1:1', 's2:0', 's2:1'],
+        },
+        {
+          id: 'a2',
+          name: '编程助手',
+          model: 'm3',
+          prompt: '提供清晰、可运行的代码示例，并简述关键步骤。',
+          icon: 'code',
+          color: 'blue',
+          web: 'auto',
+          siri: 'manual',
+          allow: ['s2:0'],
+        },
+        {
+          id: 'a3',
+          name: '生活助理',
+          model: 'm2',
+          prompt: '帮助安排生活和日程，回复简短、适合朗读。',
+          icon: 'calendar',
+          color: 'teal',
+          web: 'manual',
+          siri: 'manual',
+          allow: ['s1:0', 's1:1'],
+        },
+        {
+          id: 'a4',
+          name: '写作助手',
+          model: 'm1',
+          prompt: '润色文字，保持原文含义与作者的独特风格。',
+          icon: 'pen',
+          color: 'purple',
+          web: 'manual',
+          siri: 'manual',
+          allow: [],
+        },
+      ];
+      let webDefault = 'a1',
+        siriDefault = 'a3',
+        auxModel = 'm2',
+        hasPassword = true,
+        tokenActive = true,
+        access = '内网直连';
+      const find = (arr, id) => arr.find((item) => item.id === id),
+        agentBy = (id) => find(agents, id),
+        models = () => providers.flatMap((p) => p.models.map((m) => ({ ...m, provider: p.name, pid: p.id }))),
+        modelBy = (id) => find(models(), id);
+      const modelName = (id) => {
+        const m = modelBy(id);
+        return m ? `${m.provider} · ${m.name}` : '模型不可用';
+      };
+      const policy = (p) => (p === 'manual' ? '手动确认' : '自动执行');
+      const user = (text, images = []) => ({ user: true, text, images }),
+        reply = (text, extra = {}) => ({ text, ...extra });
+      const eventCall = (state = '待确认') => ({
+        id: uid(),
+        service: '日历',
+        key: 's1:1',
+        tool: '创建日程',
+        summary: '产品周会 · 明天 15:00 – 16:00',
+        params: '标题：产品周会\n开始：明天 15:00\n时长：60 分钟\n提醒：提前 15 分钟',
+        state,
+        expires: Date.now() + 600000,
+      });
+      function sample(title, day, aid, turns, siri = false) {
+        const a = agentBy(aid);
+        return { id: uid(), title, day, aid, model: a?.model || 'm1', name: a?.name || '旅行顾问', siri, turns };
+      }
+      let chats = [
+        sample('京都三日游行程规划', 0, 'a1', [
+          user('第一次去京都，有三天时间，想看寺院，也想慢慢逛街喝咖啡，可以帮我排个行程吗？'),
+          reply(
+            '推荐按区域走，**每天只安排两个主要目的地**，把下午留给散步和咖啡。\n\n### 第一天 · 东山与祇园\n早上从清水寺出发，沿二年坂、三年坂往北走。午后在高台寺附近喝咖啡，傍晚去鸭川看日落。\n\n### 第二天 · 岚山\n早一点抵达竹林，游览天龙寺庭园。午餐后走到渡月桥，沿桂川散步。\n\n### 第三天 · 伏见与市中心\n上午去伏见稻荷大社，不必登顶。下午回四条，逛锦市场和小店。',
+          ),
+          user('如果第二天下雨呢？'),
+          reply(
+            '可以把岚山换成 **京都国立博物馆 → 三十三间堂 → 京都站**。三处距离近，室内停留的时间也更长。出发前记得核对博物馆的开馆日。',
+          ),
+        ]),
+        sample(
+          '明天下午的会议提醒',
+          0,
+          'a3',
+          [
+            user('帮我把明天下午三点的产品周会加到日历，开一个小时，提前十五分钟提醒。'),
+            reply('准备创建明天下午三点的产品周会，是否继续？'),
+            user('好，就这样安排。'),
+            reply('已创建产品周会，提前十五分钟提醒。', {
+              call: { ...eventCall('已完成'), decision: '明确同意 · approve' },
+            }),
+          ],
+          true,
+        ),
+        sample('React 性能优化技巧', 0, 'a2', [
+          user('React 列表渲染很慢，该怎么优化？'),
+          reply(
+            '先用 **React Profiler** 定位重复渲染，再考虑缓存。下面是一个稳定列表引用的例子：\n\n```jsx\nconst visibleItems = useMemo(() => items.filter(item => item.title.includes(keyword)), [items, keyword]);\n\nreturn <List items={visibleItems} />;\n```\n\n如果一次渲染几千项，可以改用虚拟列表，只绘制视口附近的内容。',
+          ),
+        ]),
+        sample('产品周会日程安排', 1, 'a1', [
+          user('把明天下午三点的产品周会加到日历，开一小时，提前 15 分钟提醒。'),
+          reply('请确认以下日程。', { call: eventCall() }),
+        ]),
+        sample('咖啡豆的风味与产地', 1, 'a1', [
+          user('喜欢有花香的手冲，适合选什么产地的豆子？'),
+          reply('可以从埃塞俄比亚耶加雪菲的浅烘水洗豆开始。它常有白花、柑橘和茶感，口感比较轻盈。'),
+        ]),
+        sample(
+          '本周健身计划',
+          1,
+          'a3',
+          [
+            user('帮我安排每周三次运动。'),
+            reply('周一练上肢，周三快走半小时，周六做下肢和核心训练。中间留出休息日，按体感调整强度。'),
+          ],
+          true,
+        ),
+        sample('个人博客搭建指南', 2, 'a2', [
+          user('从零开始搭建个人博客需要什么？'),
+          reply('可以先用静态站点生成器，在本地把 Markdown 转为网页。接下来需要', {
+            status: '连接中断 · 回复不完整',
+          }),
+        ]),
+        sample('英语邮件润色', 2, 'a4', [
+          user('请帮我润色：Can you send me the slides?'),
+          reply('Could you please share the slides with me when you have a moment?'),
+        ]),
+        sample('海边露营装备清单', 2, 'gone', [
+          user('海边露营带什么？'),
+          reply('请确认营地开放和潮汐情况，再准备帐篷、防风绳、饮用水和保暖衣物。', {
+            call: {
+              ...eventCall('结果未知'),
+              service: '本地笔记',
+              tool: '保存笔记',
+              summary: '海边露营装备清单',
+              params: '标题：海边露营装备清单\n保存中断，无法核实结果。',
+            },
+          }),
+        ]),
+        sample(
+          '日历同步',
+          3,
+          'a3',
+          [
+            user('帮我查一下今天的安排。'),
+            reply('暂时无法读取日历，请稍后重试。', {
+              call: {
+                ...eventCall('失败'),
+                tool: '查看日程',
+                summary: '今天的安排',
+                params: '日期：今天\n服务响应超时',
+              },
+            }),
+          ],
+          true,
+        ),
+        sample(
+          '调整会议时间',
+          3,
+          'a3',
+          [
+            user('帮我添加明天下午三点的产品周会。'),
+            reply('准备创建明天下午三点的产品周会，是否继续？'),
+            user('再晚一点吧。'),
+            reply('原操作尚未执行。请确认是否同意原定三点的安排。', { status: '需要澄清 · unclear' }),
+            user('先不加了。'),
+            reply('好的，未写入日历。', { call: { ...eventCall('已拒绝'), decision: '拒绝 · deny' } }),
+          ],
+          true,
+        ),
+        sample('整理读书笔记', 3, 'a1', [
+          user('帮我整理上周的读书笔记。'),
+          reply('我会先查找相关笔记。', {
+            call: {
+              ...eventCall('已过期'),
+              service: '本地笔记',
+              tool: '搜索笔记',
+              summary: '上周的读书笔记',
+              params: '关键词：读书\n时间：上周',
+            },
+            status: '确认已过期，未执行操作。',
+          }),
+        ]),
+        sample('学习资料汇总', 3, 'a1', [
+          user('帮我把资料按主题分类。'),
+          reply('上游服务响应超时，请稍后重试。', { status: '请求超时' }),
+        ]),
+      ];
+      let active = null,
+        aid = webDefault,
+        mid = agentBy(aid).model,
+        filter = 'web',
+        photos = [],
+        recognizer = null,
+        online = navigator.onLine,
+        theme = 'light',
+        toastTimer;
+      const drafts = new Map(),
+        jobs = new Map(),
+        draft = $('#draft'),
+        log = $('#messages');
+      const selected = () => agentBy(aid),
+        face = (a) => `<span class="bot-face ${a?.color || ''}">${icon(a?.icon || 'bot', 21)}</span>`;
+      const smallScreen = () => matchMedia('(max-width:850px)').matches;
+      function sidebar(open) {
+        $('#app').classList.toggle('drawer', smallScreen() && open);
+        if (!smallScreen()) $('#app').classList.toggle('collapsed', !open);
+        $('main').inert = smallScreen() && open;
+        if (open && smallScreen()) $('aside button').focus();
+      }
+      matchMedia('(max-width:850px)').onchange = () => {
+        $('#app').classList.remove('drawer');
+        $('main').inert = false;
+      };
+      function toggleTheme() {
+        theme = theme === 'light' ? 'dark' : 'light';
+        document.documentElement.dataset.theme = theme;
+        refreshTheme();
+      }
+      function refreshTheme() {
+        const b = $('#theme');
+        b.title = b.ariaLabel = theme === 'light' ? '切换深色模式' : '切换浅色模式';
+        b.innerHTML = icon(theme === 'light' ? 'moon' : 'sun', 21);
+        $('meta[name="theme-color"]').content = theme === 'light' ? '#ffffff' : '#1c1d20';
+      }
+      function toast(text) {
+        clearTimeout(toastTimer);
+        $('.toast')?.remove();
+        const t = document.createElement('div');
+        t.className = 'toast';
+        t.role = 'status';
+        t.textContent = text;
+        (all('dialog[open]').at(-1) || document.body).append(t);
+        toastTimer = setTimeout(() => t.remove(), 2900);
+      }
+      function closeLayer(d = all('dialog[open]').at(-1)) {
+        if (d) {
+          d.close();
+          d.remove();
+        }
+      }
+      function layer(content, cls = '', fixed = false) {
+        const d = document.createElement('dialog');
+        d.className = cls;
+        d.innerHTML = content;
+        document.body.append(d);
+        d.oncancel = (e) => {
+          if (fixed) e.preventDefault();
+        };
+        d.onclose = () => d.remove();
+        d.onclick = (e) => {
+          if (e.target !== d || fixed) return;
+          const r = d.getBoundingClientRect();
+          if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
+            closeLayer(d);
+        };
+        d.showModal();
+        return d;
+      }
+      const head = (title) =>
+        `<div class="dhead"><h2>${esc(title)}</h2>${ib('close', '关闭', 'closeLayer()')}</div>`;
+      function modal(title, body, label = '', onSave = null, cls = '', danger = false) {
+        const d = layer(
+          head(title) +
+            `<div class="body stack">${body}</div>` +
+            (label
+              ? `<div class="dfoot"><button class="btn" onclick="closeLayer()">取消</button><button class="${danger ? 'destruct' : 'primary'}" data-save>${label}</button></div>`
+              : ''),
+          cls,
+        );
+        d.ariaLabel = title;
+        if (label) {
+          const save = d.querySelector('[data-save]');
+          save.onclick = () => onSave(d);
+          d.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.isComposing && e.target.matches('input:not([type=checkbox])')) {
+              e.preventDefault();
+              save.click();
+            }
+          });
+        }
+        return d;
+      }
+      function confirmBox(title, text, label, fn, danger = false) {
+        modal(
+          title,
+          `<p style="white-space:pre-line">${esc(text)}</p>`,
+          label,
+          (d) => {
+            closeLayer(d);
+            fn();
+          },
+          '',
+          danger,
+        );
+      }
+      const item = (ic, title, action, detail = '', checked = false, danger = false) =>
+        `<button class="item ${danger ? 'delete' : ''}" onclick="closeLayer();${action}">${ic.startsWith('<') ? ic : icon(ic, 19)}<span class="grow">${esc(title)}${detail ? `<small>${esc(detail)}</small>` : ''}</span>${checked ? `<span class="check">${icon('check', 17)}</span>` : ''}</button>`;
+      function pop(anchor, title, body) {
+        const b = anchor.getBoundingClientRect(),
+          d = layer(`<div class="menuTitle">${esc(title)}</div>` + body, 'pop');
+        d.ariaLabel = title;
+        const h = d.offsetHeight;
+        d.style.left = Math.max(10, Math.min(innerWidth - d.offsetWidth - 10, b.x)) + 'px';
+        d.style.top = Math.max(8, b.bottom + h + 10 < innerHeight ? b.bottom + 5 : b.top - h - 5) + 'px';
+      }
+      async function copy(text) {
+        try {
+          await navigator.clipboard.writeText(text);
+          toast('已复制到剪贴板');
+        } catch {
+          const d = modal(
+            '复制内容',
+            '<textarea readonly class="input" rows="5"></textarea><small>请选择并手动复制。</small>',
+          );
+          const t = d.querySelector('textarea');
+          t.value = text;
+          t.select();
+        }
+      }
+      function accountMenu(el) {
+        pop(
+          el,
+          '个人空间',
+          item('settings', '设置', 'settings()') +
+            item('lock', '访问安全', "settings('security')") +
+            item('download', '安装到主屏幕', 'installGuide()') +
+            item('exit', access === '内网直连' ? '预览外部登录' : '退出登录', 'login()'),
+        );
+      }
+      function moreMenu(el) {
+        pop(
+          el,
+          active ? '当前对话' : '个人空间',
+          (active ? chatOptions(active.id) : '') +
+            item(
+              theme === 'light' ? 'moon' : 'sun',
+              theme === 'light' ? '深色模式' : '浅色模式',
+              'toggleTheme()',
+            ) +
+            item('settings', '设置', 'settings()') +
+            item('download', '安装到主屏幕', 'installGuide()') +
+            item('info', '关于 LiteChat', 'about()'),
+        );
+      }
+      function about() {
+        modal(
+          '关于 LiteChat',
+          `<div class="brandName">${logo}</div><p>个人 AI 对话空间 · 单文件交互原型</p><p class="info">示例会话和配置只在当前页面有效。回复、登录、服务连接与工具操作均为模拟，不会调用真实服务。请勿输入真实凭据。</p><button class="btn" onclick="closeLayer();network(!online,true)">${online ? '模拟断线' : '模拟重连'}</button><button class="btn" onclick="closeLayer();login()">预览外部登录</button>`,
+        );
+      }
+      function installGuide() {
+        modal(
+          '安装到主屏幕',
+          `<div class="brandName">${logo}</div><b>iPhone / iPad</b><p>使用 Safari 打开站点，轻点「分享」→「添加到主屏幕」→「添加」。</p><b>Android / 桌面浏览器</b><p>打开浏览器菜单，选择「安装应用」或「添加到主屏幕」。</p><div class="notice warn">本地原型仅提供安装指引。正式安装与语音需要设备信任的 HTTPS 和浏览器支持。离线时不提交消息或工具操作。</div>`,
+        );
+      }
+      function historyList() {
+        $('#tabs').innerHTML = [
+          ['web', '网页'],
+          ['siri', 'Siri'],
+        ]
+          .map(
+            ([k, t]) =>
+              `<button class="${filter === k ? 'active' : ''}" aria-pressed="${filter === k}" onclick="filter='${k}';historyList()">${t}</button>`,
+          )
+          .join('');
+        $('#history').innerHTML =
+          ['今天', '昨天', '过去 7 天', '更早']
+            .map((label, i) => {
+              const arr = chats.filter((c) => c.day === i && c.siri === (filter === 'siri'));
+              return arr.length
+                ? `<div class="day">${label}</div>` +
+                    arr
+                      .map(
+                        (c) =>
+                          `<div class="hist ${active === c ? 'current' : ''}"><button class="open" title="${c.siri ? 'Siri' : '网页'} · ${esc(c.title)}" onclick="openChat('${c.id}')">${icon(c.siri ? 'wave' : 'chat', 17)}<span class="ell">${esc(c.title)}</span>${agentBy(c.aid) ? '' : icon('lock', 13)}</button>${ib('more', '管理 ' + c.title, `chatMenu(this,'${c.id}')`, 'opt')}</div>`,
+                      )
+                      .join('')
+                : '';
+            })
+            .join('') || '<div class="empty">暂无对话</div>';
+      }
+      const chatOptions = (id) =>
+        item('pen', '重命名', `renameChat('${id}')`) +
+        item('trash', '删除对话', `removeChat('${id}')`, '', false, true) +
+        '<div class="line"></div>';
+      function chatMenu(el, id) {
+        pop(el, '管理会话', chatOptions(id));
+      }
+      function renameChat(id) {
+        const c = find(chats, id),
+          d = modal(
+            '重命名对话',
+            `<input aria-label="对话标题" class="input" maxlength="60" value="${esc(c.title)}"><div class="error"></div>`,
+            '保存',
+            (box) => {
+              const value = box.querySelector('input').value.trim();
+              if (!value) return (box.querySelector('.error').textContent = '请输入对话标题');
+              c.title = value;
+              closeLayer(box);
+              historyList();
+            },
+          );
+        d.querySelector('input').select();
+      }
+      function removeChat(id) {
+        const c = find(chats, id);
+        confirmBox(
+          '删除对话',
+          `删除「${c.title}」及其消息？此操作无法撤销。`,
+          '删除',
+          () => {
+            stop(c);
+            chats = chats.filter((x) => x !== c);
+            if (active === c) newChat();
+            drafts.delete(id);
+            historyList();
+          },
+          true,
+        );
+      }
+      function searchChats() {
+        const d = modal(
+          '搜索对话',
+          '<input class="input searchBox" placeholder="搜索标题或消息内容" aria-label="搜索标题或消息内容"><div id="results"></div>',
+          '',
+          '',
+          'wide',
+        );
+        const input = d.querySelector('input');
+        input.oninput = () => {
+          const q = input.value.trim().toLowerCase();
+          $('#results').innerHTML =
+            chats
+              .filter((c) => [c.title, ...c.turns.map((t) => t.text)].some((s) => s.toLowerCase().includes(q)))
+              .map((c) =>
+                item(
+                  c.siri ? 'wave' : 'chat',
+                  c.title,
+                  `openChat('${c.id}')`,
+                  (c.siri ? 'Siri' : '网页') + ' · ' + (agentBy(c.aid)?.name || c.name),
+                ),
+              )
+              .join('') || '<div class="empty">没有找到相关对话</div>';
+        };
+        input.oninput();
+        input.focus();
+      }
+      document.addEventListener('keydown', (e) => {
+        if ($('dialog[open]')) return;
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+          e.preventDefault();
+          searchChats();
+        }
+        if (e.key === 'Escape' && smallScreen()) sidebar(false);
+      });
+      function assistantMenu(el) {
+        pop(
+          el,
+          active ? '切换助手将新建对话' : '选择助手',
+          agents
+            .map((a) => item(face(a), a.name, `pickAgent('${a.id}')`, modelName(a.model), a.id === aid))
+            .join('') +
+            '<div class="line"></div>' +
+            item('plus', '添加助手', 'editAgent()') +
+            item('settings', '管理助手', "settings('agents')"),
+        );
+      }
+      function pickAgent(id) {
+        if (active && aid === id) return;
+        if (active) newChat();
+        aid = id;
+        mid = selected()?.model;
+        refresh();
+      }
+      function modelMenu(el) {
+        if (!selected()) return assistantMenu(el);
+        pop(
+          el,
+          '选择模型',
+          providers
+            .map(
+              (p) =>
+                `<div class="menuTitle">${esc(p.name)}</div>` +
+                p.models
+                  .map((m) =>
+                    item(
+                      'server',
+                      m.name,
+                      `pickModel('${m.id}')`,
+                      ['文本', m.vision && '图片', m.tools && '工具'].filter(Boolean).join(' · '),
+                      mid === m.id,
+                    ),
+                  )
+                  .join(''),
+            )
+            .join('') +
+            '<div class="line"></div>' +
+            item('settings', '管理上游与模型', "settings('models')"),
+        );
+      }
+      function pickModel(id) {
+        if (id === mid) return;
+        if (jobs.has(active?.id) || pending(active)) return toast('请先完成当前对话轮次');
+        const apply = () => {
+          mid = id;
+          if (active) active.model = id;
+          refresh();
+        };
+        if (active)
+          confirmBox(
+            '切换模型',
+            `切换至 ${modelName(id)} 后，后续请求会将此会话历史发送至上游「${modelBy(id).provider}」。`,
+            '确认切换',
+            apply,
+          );
+        else apply();
+      }
+      function authorized(a = selected()) {
+        return services
+          .filter((s) => s.enabled)
+          .flatMap((s) => s.tools.map((name, i) => ({ name, key: s.id + ':' + i, service: s.name })))
+          .filter((t) => a?.allow.includes(t.key));
+      }
+      function toolMenu(el) {
+        const tools = authorized();
+        pop(
+          el,
+          'MCP 工具 · ' + policy(selected()?.web),
+          (!modelBy(mid)?.tools
+            ? '<div class="notice warn">当前模型不支持工具，请切换模型。</div>'
+            : tools.map((t) => item('tools', t.name, `useTool('${t.key}')`, t.service)).join('') ||
+              '<div class="notice">当前助手没有已授权的工具</div>') +
+            '<div class="line"></div>' +
+            (selected() ? item('bot', '编辑助手授权', `editAgent('${aid}')`) : '') +
+            item('settings', '管理 MCP 服务', "settings('mcp')"),
+        );
+      }
+      let chosenTool = '';
+      function useTool(key) {
+        const t = authorized().find((x) => x.key === key);
+        if (!t) return;
+        chosenTool = key;
+        draft.value =
+          t.key === 's1:1' ? '帮我创建明天 15:00 的产品周会，时长 1 小时，提前 15 分钟提醒。' : `请${t.name}：`;
+        resizeText();
+        draft.focus();
+      }
+      function suggest(i) {
+        if (draft.value) draft.value += '\n';
+        draft.value += ideas[i][1];
+        resizeText();
+        draft.focus();
+      }
+      function switchTo(c) {
+        stopVoice();
+        drafts.set(active?.id || 'start', { text: draft.value, photos, chosenTool });
+        active = c;
+        filter = c?.siri ? 'siri' : 'web';
+        aid = c ? c.aid : webDefault;
+        mid = c ? c.model : selected()?.model;
+        const stored = drafts.get(c?.id || 'start');
+        draft.value = stored?.text || '';
+        photos = stored?.photos || [];
+        chosenTool = stored?.chosenTool || '';
+        if (smallScreen()) sidebar(false);
+        refresh(true);
+        renderPhotos();
+        resizeText();
+      }
+      function openChat(id) {
+        switchTo(find(chats, id));
+      }
+      function newChat() {
+        switchTo(null);
+        if (!smallScreen()) draft.focus();
+      }
+      const pending = (c) => c?.turns.find((t) => t.call?.state === '待确认')?.call;
+      function refresh(scroll = false) {
+        const a = selected(),
+          m = modelBy(mid),
+          name = a?.name || active?.name || '选择助手',
+          busy = jobs.has(active?.id);
+        $('main').classList.toggle('welcome', !active);
+        $('#access').innerHTML = `<i class="pin ${online ? '' : 'off'}"></i>${online ? access : '离线'}`;
+        $('#agent').innerHTML = face(a) + `<span class="ell">${esc(name)}</span>` + icon('chev', 16);
+        $('#model').innerHTML =
+          `<span class="ell"><span class="upstream">${m ? esc(m.provider) + ' / ' : ''}</span>${esc(m?.name || '选择模型')}</span>` +
+          icon('chev', 15);
+        $('#model').title = modelName(mid);
+        const locked = active && (!a || active.siri);
+        $('#locked').hidden = !locked;
+        $('#composer').hidden = !!locked;
+        if (locked)
+          $('#locked').innerHTML =
+            icon(!a ? 'lock' : 'wave', 17) +
+            ' ' +
+            (!a ? '助手已删除，此会话仅可查看。' : 'Siri / 快捷指令会话 · 仅供查看') +
+            '<button class="link" onclick="newChat()">新建对话</button>';
+        $('#model').disabled = !!locked;
+        draft.placeholder = a ? `给${name}发送消息…` : '请先选择助手…';
+        $('#tools').innerHTML = icon('tools', 19) + '<span>工具</span>' + icon('chev', 14);
+        const sendBtn = $('#send');
+        sendBtn.classList.toggle('stopping', busy);
+        sendBtn.innerHTML = icon(busy ? 'stop' : 'up', busy ? 18 : 24);
+        sendBtn.title = sendBtn.ariaLabel = busy ? '停止生成' : '发送';
+        sendBtn.disabled = !online || !!pending(active);
+        if (!active && !agents.length) $('#agent').onclick = () => editAgent();
+        else $('#agent').onclick = () => assistantMenu($('#agent'));
+        $('#agent').title = !agents.length ? '添加助手' : name;
+        if (!agents.length && !active) $('#agent').innerHTML = icon('plus') + '添加助手';
+        historyList();
+        renderTurns(scroll);
+      }
+      function markdown(text) {
+        return text
+          .split('```')
+          .map((s, i) => {
+            if (i % 2) {
+              const [, lang, code] = s.match(/^([\w.+-]*)\n([\s\S]*)$/) || ['', '', s];
+              return `<div class="codeBox"><div class="between">${esc(lang || '代码')}<button onclick="copy(this.parentNode.nextElementSibling.textContent)">${icon('copy', 15)}复制</button></div><pre>${esc(code.trimEnd())}</pre></div>`;
+            }
+            return esc(s)
+              .replace(/^#{1,4} (.+)$/gm, '<b class="heading">$1</b>')
+              .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+              .replace(/`([^`\n]+)`/g, '<code>$1</code>');
+          })
+          .join('');
+      }
+      function callView(c) {
+        const wait = c.state === '待确认';
+        return `<div class="call"><div class="between wrap"><b>${icon('tools', 17)} ${esc(c.service)} · ${esc(c.tool)}</b><span class="chip ${wait ? 'orange' : c.state === '已完成' ? 'on' : ''}">${c.state}</span></div><p>${esc(c.summary)}</p><details><summary>操作详情</summary><div class="info" style="white-space:pre-wrap">${esc(c.params)}${c.decision ? '\n授权判断：' + esc(c.decision) : ''}</div></details>${wait ? `<div class="actions"><button class="primary" onclick="decide('${c.id}',true)" ${online ? '' : 'disabled'}>同意执行</button><button class="btn" onclick="decide('${c.id}',false)" ${online ? '' : 'disabled'}>拒绝</button></div>` : ''}</div>`;
+      }
+      function renderTurns(scroll) {
+        if (!active) {
+          log.innerHTML = '';
+          return;
+        }
+        const a = selected(),
+          can = a && !active.siri && !jobs.has(active.id) && !pending(active) && active.turns.at(-2)?.user;
+        log.innerHTML = `<div class="center">${active.turns.map((t, i) => (t.user ? `<div class="message mine">${t.images.length ? `<div class="row">${t.images.map((src, j) => `<button onclick="preview(active.turns[${i}].images[${j}])"><img alt="消息图片 ${j + 1}" src="${src}"></button>`).join('')}</div>` : ''}${esc(t.text)}</div>` : `<div class="message"><div class="msg-head row">${face(a)}<b>${esc(a?.name || active.name)}</b><small>${esc(t.model || modelName(active.model))}</small>${active.siri ? '<span class="chip">Siri</span>' : ''}</div><div class="answer"><div class="prose">${markdown(t.text) || (t.busy ? '正在思考…' : '')}</div>${t.call ? callView(t.call) : ''}${t.status ? `<div class="status">${esc(t.status)}</div>` : ''}${!t.busy ? `<div class="msgActions">${ib('copy', '复制回答', `copy(active.turns[${i}].text)`)}${can && i === active.turns.length - 1 && !t.call ? ib('retry', '重新生成', 'retry()') : ''}</div>` : ''}</div></div>`)).join('')}</div>`;
+        if (scroll) bottom();
+        else checkScroll();
+      }
+      function bottom() {
+        log.scrollTop = log.scrollHeight;
+        checkScroll();
+      }
+      function checkScroll() {
+        $('#jump').hidden = log.scrollHeight - log.scrollTop - log.clientHeight < 100;
+      }
+      log.onscroll = checkScroll;
+      new ResizeObserver(() => {
+        $('main').style.setProperty('--box', $('#dock').offsetHeight + 'px');
+        checkScroll();
+      }).observe($('#dock'));
+      function resizeText() {
+        draft.style.height = '';
+        const min = draft.offsetHeight;
+        draft.style.height = Math.max(min, draft.scrollHeight) + 'px';
+      }
+      draft.oninput = () => {
+        if (!draft.value) chosenTool = '';
+        resizeText();
+      };
+      draft.onkeydown = (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer:coarse)').matches) {
+          e.preventDefault();
+          if (!jobs.has(active?.id)) send();
+        }
+      };
+      function chooseImage() {
+        if (!modelBy(mid)?.vision) return toast('当前模型不支持图片，请先切换模型');
+        $('#upload').click();
+      }
+      async function attach(files) {
+        if (!modelBy(mid)?.vision) return toast('当前模型不支持图片，请先切换模型');
+        const target = photos;
+        for (const f of files) {
+          if (target.length >= 6) return toast('每次最多添加 6 张图片');
+          if (!/^image\/(png|webp|jpeg|gif)$/.test(f.type) || f.size > 10 * 1024 * 1024) {
+            toast('请选择不超过 10 MB 的 PNG、JPEG、GIF 或 WebP 图片');
+            continue;
+          }
+          try {
+            const src = await new Promise((resolve, reject) => {
+              const r = new FileReader();
+              r.onload = () => resolve(r.result);
+              r.onerror = reject;
+              r.readAsDataURL(f);
+            });
+            const img = new Image();
+            img.src = src;
+            await img.decode();
+            if (img.naturalHeight * img.naturalWidth > 25000000) throw Error();
+            if (target === photos && target.length < 6) {
+              target.push(src);
+              renderPhotos();
+            }
+          } catch {
+            toast('无法读取图片或图片尺寸过大');
+          }
+        }
+      }
+      $('#upload').onchange = (e) => {
+        attach([...e.target.files]);
+        e.target.value = '';
+      };
+      draft.onpaste = (e) => {
+        if (e.clipboardData.files.length) {
+          e.preventDefault();
+          attach(e.clipboardData.files);
+        }
+      };
+      function renderPhotos() {
+        $('#photos').innerHTML = photos
+          .map(
+            (s, i) =>
+              `<div class="thumb"><button onclick="preview(photos[${i}])"><img src="${s}" alt="预览图片 ${i + 1}"></button>${ib('close', '移除图片', `photos.splice(${i},1);renderPhotos()`)}</div>`,
+          )
+          .join('');
+      }
+      function preview(src) {
+        layer(`<img alt="图片预览" src="${src}">${ib('close', '关闭预览', 'closeLayer()')}`, 'preview');
+      }
+      function setMic(active) {
+        const mic = $('#mic');
+        mic.title = mic.ariaLabel = active ? '停止录音' : '语音输入';
+        mic.setAttribute('aria-pressed', String(active));
+        mic.innerHTML = icon(active ? 'stop' : 'mic', 21);
+      }
+      function stopVoice() {
+        const r = recognizer;
+        recognizer = null;
+        setMic(false);
+        r?.abort();
+      }
+      function voice() {
+        if (recognizer) return recognizer.stop();
+        const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!Speech || !isSecureContext) return toast('当前浏览器或访问环境不支持语音，请使用文字输入');
+        try {
+          const r = (recognizer = new Speech()),
+            before = draft.value;
+          r.lang = 'zh-CN';
+          r.interimResults = true;
+          setMic(true);
+          r.onresult = (e) => {
+            if (r === recognizer) {
+              draft.value = before + Array.from(e.results, (x) => x[0].transcript).join('');
+              resizeText();
+            }
+          };
+          r.onend = () => {
+            if (r === recognizer) {
+              recognizer = null;
+              setMic(false);
+              draft.focus();
+            }
+          };
+          r.onerror = (e) => {
+            if (r !== recognizer) return;
+            recognizer = null;
+            setMic(false);
+            toast(
+              e.error === 'not-allowed'
+                ? '麦克风权限被拒绝，请在浏览器中允许访问'
+                : '语音识别失败，请重试或输入文字',
+            );
+          };
+          r.start();
+        } catch {
+          stopVoice();
+          toast('语音输入不可用，请使用文字输入');
+        }
+      }
+      function network(value, manual = false) {
+        online = value;
+        if (!online) {
+          for (const c of chats) stop(c, '连接中断 · 回复不完整');
+          stopVoice();
+        }
+        const bar = $('#network');
+        bar.hidden = value;
+        bar.innerHTML =
+          '已离线 · 消息与工具确认不会自动提交。' +
+          (manual ? '<button class="link" onclick="network(true)">重新连接</button>' : '正在等待网络恢复…');
+        refresh();
+        if (value) toast('已恢复连接，未自动重发消息');
+      }
+      window.addEventListener('offline', () => network(false));
+      window.addEventListener('online', () => network(true));
+      function stop(c, status = '已停止 · 回复不完整') {
+        const job = jobs.get(c?.id);
+        if (!job) return;
+        clearInterval(job.timer);
+        job.turn.busy = false;
+        job.turn.status = status;
+        jobs.delete(c.id);
+        if (active === c) refresh();
+      }
+      function send() {
+        if (jobs.has(active?.id)) return stop(active);
+        if (!online) return toast('离线时不能发送消息');
+        if (pending(active)) return toast('请先处理待确认的工具调用');
+        if (active?.siri) return;
+        const a = selected(),
+          m = modelBy(mid);
+        if (!a) return active ? toast('此对话仅可查看') : agents.length ? assistantMenu($('#agent')) : editAgent();
+        if (!m) return modelMenu($('#model'));
+        const text = draft.value.trim();
+        if (!text && !photos.length) {
+          draft.focus();
+          return toast('请输入消息或添加图片');
+        }
+        if ((photos.length || active?.turns.some((t) => t.images?.length)) && !m.vision)
+          return toast('消息或历史含图片，请选择支持图片的模型');
+        stopVoice();
+        if (!active) {
+          active = sample(text.slice(0, 22) || '图片对话', 0, aid, []);
+          active.model = mid;
+          drafts.delete('start');
+          filter = 'web';
+        }
+        chats = [active, ...chats.filter((c) => c !== active)];
+        active.day = 0;
+        const input = user(text, photos);
+        active.turns.push(input);
+        photos = [];
+        renderPhotos();
+        draft.value = '';
+        drafts.delete(active.id);
+        const key = chosenTool;
+        chosenTool = '';
+        generate(input, key);
+        resizeText();
+      }
+      function retry() {
+        if (!online) return toast('请先恢复网络连接');
+        if (!modelBy(mid)) return modelMenu($('#model'));
+        if (active.turns.some((t) => t.images?.length) && !modelBy(mid).vision)
+          return toast('历史含图片，请切换模型');
+        active.turns.pop();
+        generate(active.turns.at(-1), '');
+      }
+      function generate(input, key) {
+        const c = active,
+          a = selected(),
+          text = input.text,
+          turn = reply('', { busy: true, model: modelName(mid) });
+        c.turns.push(turn);
+        const match =
+          key ||
+          (/(创建|提醒|添加|安排|加入|加到).*(日程|日历|会议|周会|提醒)|提醒我/.test(text)
+            ? 's1:1'
+            : /查.*日程/.test(text)
+              ? 's1:0'
+              : '');
+        const tool = modelBy(mid)?.tools && authorized().find((t) => t.key === match);
+        let result = input.images?.length
+          ? `已收到 ${input.images.length} 张图片。当前是界面预览，图片仅在本页面显示，不会上传或分析。`
+          : /代码|javascript|python/i.test(text)
+            ? '可以从一个简单的函数开始：\n\n```js\nfunction greet(name) {\n  return `你好，${name}！`;\n}\n```\n\n这是示例代码。提供输入和预期输出，可以进一步细化需求。'
+            : /计划/.test(text)
+              ? '建议把目标拆成三个阶段：\n\n**1. 明确目标**\n写下希望达成的结果和可用时间。\n\n**2. 安排行动**\n每天优先完成一件最重要的事。\n\n**3. 每周复盘**\n记录进度，并调整下周的任务。'
+              : /邮件|写作/.test(text)
+                ? '可以采用 **问候 → 说明来意 → 明确下一步** 的结构。\n\n你好，感谢你抽出时间。关于我们上次讨论的事项，我整理了一份简要说明，想听听你的意见。期待你的回复！'
+                : /创意|头脑风暴/.test(text)
+                  ? '可以从五个角度展开：**用户故事、反常识问题、场景对比、互动体验、未来想象**。先选出最贴近受众的两个，再各写一条具体案例。'
+                  : '你好，我是 **' +
+                    a.name +
+                    '**。这是 LiteChat 的示例回复。你可以继续输入、切换模型，或通过输入框中的「工具」体验一次日程确认。';
+        if (tool)
+          result = a.web === 'manual' ? '请核对以下操作，确认后再执行。' : '已按助手的自动执行策略完成示例操作。';
+        const timer = setInterval(() => {
+          const follow = active === c && log.scrollHeight - log.clientHeight - log.scrollTop < 110;
+          turn.text = result.slice(0, turn.text.length + 2);
+          if (turn.text === result) {
+            clearInterval(timer);
+            jobs.delete(c.id);
+            turn.busy = false;
+            if (tool) {
+              const valid = authorized(agentBy(c.aid)).some((t) => t.key === tool.key);
+              turn.call = {
+                id: uid(),
+                ...tool,
+                tool: tool.name,
+                summary: text || tool.name,
+                params: `操作：${tool.name}\n内容：${text}`,
+                expires: Date.now() + 600000,
+                state: !valid ? '权限已失效' : agentBy(c.aid).web === 'manual' ? '待确认' : '已完成',
+              };
+              if (!valid) turn.text = '工具授权已失效，未执行操作。';
+            }
+            if (active === c) refresh(follow);
+          } else if (active === c) renderTurns(follow);
+        }, 55);
+        jobs.set(c.id, { timer, turn });
+        refresh(true);
+      }
+      function decide(id, allow) {
+        const call = pending(active);
+        if (!online || !call || call.id !== id || !selected()) return;
+        call.state =
+          call.expires <= Date.now()
+            ? '已过期'
+            : !authorized().some((t) => t.key === call.key)
+              ? '权限已失效'
+              : allow
+                ? '已完成'
+                : '已拒绝';
+        active.turns.push(
+          reply(call.state === '已完成' ? '示例操作已完成，未修改真实数据。' : `${call.state}，未执行操作。`),
+        );
+        refresh(true);
+      }
+      function invalidate() {
+        let changed = false;
+        for (const c of chats) {
+          const call = pending(c);
+          if (
+            call &&
+            (call.expires <= Date.now() || !authorized(agentBy(c.aid)).some((t) => t.key === call.key))
+          ) {
+            call.state = call.expires <= Date.now() ? '已过期' : '权限已失效';
+            changed = true;
+          }
+        }
+        if (changed) refresh();
+      }
+      setInterval(invalidate, 5000);
+      refreshTheme();
+      if (online) refresh();
+      else network(false);
+      // 设置面板与表单
+      const pages = {
+        models: ['server', '上游与模型'],
+        agents: ['bot', '助手'],
+        siri: ['wave', 'Siri / 快捷指令'],
+        mcp: ['tools', 'MCP'],
+        security: ['lock', '访问安全'],
+      };
+      const textVal = (id) => $('#' + id).value.trim();
+      const field = (id, label, value = '', placeholder = '', type = 'text', help = '') =>
+        `<label class="field"><span>${label}</span><input id="${id}" class="input" type="${type}" autocomplete="off" value="${esc(value)}" placeholder="${esc(placeholder)}">${help ? `<small>${esc(help)}</small>` : ''}<span class="error" id="${id}Error" role="alert"></span></label>`;
+      const area = (id, label, value = '', placeholder = '', rows = 3) =>
+        `<label class="field"><span>${label}</span><textarea id="${id}" class="input" rows="${rows}" placeholder="${esc(placeholder)}">${esc(value)}</textarea><span class="error" id="${id}Error" role="alert"></span></label>`;
+      const select = (id, label, options, value, action = '') =>
+        `<label class="field"><span>${label}</span><select class="input" id="${id}" onchange="${action}">${options.map(([v, t]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select><span class="error" id="${id}Error" role="alert"></span></label>`;
+      const tick = (id, title, checked) =>
+        `<label class="tick"><input id="${id}" type="checkbox" ${checked ? 'checked' : ''}>${esc(title)}</label>`;
+      const chip = (t, cls = '') => `<span class="chip ${cls}">${esc(t)}</span>`;
+      const section = (title, action = '', label = '') =>
+        `<div class="between section"><b>${title}</b>${action ? `<button class="link" onclick="${action}">${icon('plus', 17)}${label}</button>` : ''}</div>`;
+      const agentOptions = () => [['', '未设置'], ...agents.map((a) => [a.id, a.name])],
+        modelOptions = () => [['', '请选择模型'], ...models().map((m) => [m.id, modelName(m.id)])];
+      function error(id, text) {
+        const input = $('#' + id);
+        input.setAttribute('aria-invalid', 'true');
+        $('#' + id + 'Error').textContent = text;
+        input.focus();
+        input.oninput = () => {
+          input.removeAttribute('aria-invalid');
+          $('#' + id + 'Error').textContent = '';
+        };
+      }
+      function settings(page = 'models') {
+        let d = $('dialog.settings');
+        if (!d) {
+          d = layer('', 'settings');
+          d.ariaLabel = '设置';
+        }
+        d.dataset.page = page;
+        d.innerHTML = `<div class="settingsWrap"><nav class="settingsNav" aria-label="设置分组"><h2>设置</h2>${Object.entries(
+          pages,
+        )
+          .map(
+            ([k, [ic, t]]) =>
+              `<button class="item ${page === k ? 'selected' : ''}" onclick="settings('${k}')">${icon(ic, 19)}${t}</button>`,
+          )
+          .join(
+            '',
+          )}</nav><section class="settingsPanel">${head(pages[page][1])}<div class="body stack" style="align-content:start">${{ models: providerPage, agents: agentPage, siri: siriPage, mcp: mcpPage, security: securityPage }[page]()}</div></section></div>`;
+        const current = d.querySelector('.selected');
+        current.scrollIntoView({ block: 'nearest', inline: 'center' });
+        current.focus({ preventScroll: true });
+      }
+      function syncSettings(message) {
+        const d = $('dialog.settings');
+        if (d) settings(d.dataset.page);
+        invalidate();
+        refresh();
+        if (message) toast(message);
+      }
+      function agentPage() {
+        return (
+          select('webDefault', '网页默认助手', agentOptions(), webDefault, 'setDefault(this.value)') +
+          '<p class="info">仅预选网页新对话的助手，不影响 Siri 或已有会话。</p>' +
+          section('全部助手 · ' + agents.length, 'editAgent()', '添加助手') +
+          `<div class="block">${agents.map((a) => `<div class="config">${face(a)}<div class="grow"><b>${esc(a.name)}</b><small>${esc(modelName(a.model))}</small><div class="chips">${webDefault === a.id ? chip('网页默认', 'orange') : ''}${siriDefault === a.id ? chip('Siri 使用中', 'on') : ''}</div></div>${ib('pen', '编辑 ' + a.name, `editAgent('${a.id}')`)}${ib('trash', '删除 ' + a.name, `deleteAgent('${a.id}')`, 'delete')}</div>`).join('') || '<div class="empty">还没有助手，添加后即可开始对话。</div>'}</div>`
+        );
+      }
+      function setDefault(value) {
+        webDefault = value;
+        if (!active) {
+          aid = value;
+          mid = selected()?.model;
+        }
+        syncSettings('网页默认助手已更新');
+      }
+      const bindings = (id) =>
+        [webDefault === id && '网页', siriDefault === id && 'Siri'].filter(Boolean).join(' 和 ');
+      const agentIcons = [
+        ['bot', '通用', ''], ['code', '编程', 'blue'], ['calendar', '日程', 'teal'], ['pen', '写作', 'purple'],
+        ['book', '阅读', 'blue'], ['globe', '探索', 'teal'], ['wave', '语音', 'purple'], ['chat', '对话', ''],
+        ['image', '图片', 'blue'], ['tools', '工具', 'teal'],
+      ];
+      function iconPicker(current) {
+        const choices = agentIcons.map(([key, label, color]) =>
+          `<label title="${label}"><input type="radio" name="agentIcon" aria-label="${label}" value="${key}" ${current === key ? 'checked' : ''}>${face({icon: key, color})}</label>`,
+        );
+        return `<div class="field"><span id="iconLabel">助手图标</span><div class="iconPicker" role="radiogroup" aria-labelledby="iconLabel">${choices.join('')}</div></div>`;
+      }
+      function editAgent(id) {
+        const a = agentBy(id) || {
+            id: uid(),
+            model: '',
+            web: 'manual',
+            siri: 'manual',
+            allow: [],
+            icon: 'bot',
+            color: '',
+          },
+          policies = [
+            ['manual', '手动确认'],
+            ['auto', '自动执行'],
+          ];
+        const body =
+          (id && bindings(id)
+            ? `<div class="notice warn">此助手正用于 ${bindings(id)}。保存后将共享修改，已有对话保留原模型。</div>`
+            : '') +
+          field('agentName', '助手名称', a.name, '例如：学习助手') +
+          iconPicker(a.icon) +
+          area('prompt', '提示词', a.prompt, '描述助手的角色与回答方式…', 4) +
+          select('assistantModel', '默认模型', modelOptions(), a.model) +
+          (!models().length ? '<div class="notice warn">请先在「上游与模型」中添加可用模型。</div>' : '') +
+          `<div class="pair">${select('webPolicy', '网页工具策略', policies, a.web)}${select('siriPolicy', '脚本工具策略', policies, a.siri)}</div>` +
+          section('授权 MCP 工具') +
+          `<div class="block">${services.map((s) => `<div><div class="between"><b>${esc(s.name)}</b>${s.enabled ? '' : chip('已停用')}</div>${s.tools.map((t, i) => tick('allow' + s.id + '_' + i, t, a.allow.includes(s.id + ':' + i))).join('') || '<small>请在 MCP 设置中发现工具。</small>'}</div>`).join('') || '<div class="info">尚未添加 MCP 服务。</div>'}</div>`;
+        modal(
+          id ? '编辑助手' : '添加助手',
+          body,
+          '保存助手',
+          (d) => {
+            const name = textVal('agentName'),
+              prompt = textVal('prompt'),
+              model = textVal('assistantModel');
+            if (!name) return error('agentName', '请输入助手名称');
+            if (!prompt) return error('prompt', '请填写提示词');
+            if (!modelBy(model)) return error('assistantModel', '请选择可用的默认模型');
+            const allow = services
+              .flatMap((s) => s.tools.map((_, i) => ($('#allow' + s.id + '_' + i).checked ? s.id + ':' + i : '')))
+              .filter(Boolean);
+            const selectedIcon = d.querySelector('[name="agentIcon"]:checked').value;
+            Object.assign(a, {
+              name,
+              icon: selectedIcon,
+              color: agentIcons.find(([key]) => key === selectedIcon)[2],
+              prompt,
+              model,
+              allow,
+              web: textVal('webPolicy'),
+              siri: textVal('siriPolicy'),
+            });
+            if (!id) agents.push(a);
+            if (!active && (aid === id || (!id && !$('dialog.settings')))) {
+              aid = a.id;
+              mid = model;
+            }
+            closeLayer(d);
+            syncSettings('助手已保存');
+          },
+          'wide',
+        );
+      }
+      function deleteAgent(id) {
+        const a = agentBy(id);
+        confirmBox(
+          '删除助手',
+          `确认删除「${a.name}」？\n\n${bindings(id) ? '将解除 ' + bindings(id) + ' 的默认绑定。' : '当前没有默认入口使用此助手。'}关联历史将保留为只读，待确认操作失效。`,
+          '删除助手',
+          () => {
+            for (const c of chats.filter((c) => c.aid === id)) {
+              stop(c);
+              c.name = a.name;
+              if (pending(c)) pending(c).state = '已失效';
+            }
+            agents = agents.filter((x) => x !== a);
+            if (webDefault === id) webDefault = '';
+            if (siriDefault === id) siriDefault = '';
+            if (aid === id && !active) {
+              aid = '';
+              mid = '';
+            }
+            syncSettings('助手已删除');
+          },
+          true,
+        );
+      }
+      function siriPage() {
+        const a = agentBy(siriDefault);
+        return (
+          `<div class="config">${face({ icon: 'wave', color: 'purple' })}<div class="grow"><b>快捷指令对话</b><small>每次启动创建新会话，独立于网页默认助手。</small></div><button class="btn" onclick="shortcutGuide()">配置指南</button></div>` +
+          select(
+            'siriDefault',
+            'Siri 助手',
+            agentOptions(),
+            siriDefault,
+            "siriDefault=this.value;syncSettings('Siri 助手已更新')",
+          ) +
+          (a
+            ? `<div class="block"><div class="between"><span class="muted">默认模型</span><b>${esc(modelName(a.model))}</b></div><div class="between"><span class="muted">脚本工具策略</span>${chip(policy(a.siri), 'orange')}</div></div><div class="between"><span class="info">助手配置与网页共享。</span><button class="link" onclick="editAgent('${a.id}')">编辑助手 ${icon('right', 15)}</button></div>`
+            : '<div class="notice warn">请先选择 Siri 助手，未设置时不会使用网页默认助手。</div>') +
+          select(
+            'auxModel',
+            '辅助模型',
+            modelOptions(),
+            auxModel,
+            "auxModel=this.value;syncSettings('辅助模型已更新')",
+          ) +
+          `<p class="info">仅判断对工具操作的自然语言授权，不读取完整对话，不使用任何工具。${!auxModel ? '未设置时手动确认无法执行。' : ''}</p>` +
+          section('脚本 Token') +
+          tokenPanel()
+        );
+      }
+      function shortcutGuide() {
+        const example = JSON.stringify(
+          { session_id: '本次启动的 UUID', request_id: '本轮口述的 UUID', text: '听写文本' },
+          null,
+          2,
+        );
+        modal(
+          '快捷指令配置指南',
+          `<ol class="guide"><li>生成 UUID，保存为本次会话的 <b>session_id</b>。</li><li>循环听写。用户结束则退出，否则生成新的 <b>request_id</b>，网络重试时复用。</li><li>用「获取 URL 内容」向服务地址发送 POST 请求。请求类型选 JSON。</li><li>朗读返回的纯文本，继续听写。遇到确认询问时，使用同一会话自然回答。</li></ol><div class="codeBox"><div class="between">POST<button onclick="copy('/api/shortcut/chat')">${icon('copy', 16)}复制路径</button></div><pre>/api/shortcut/chat</pre></div><p class="info">非内网直连时，添加请求头 Authorization: Bearer &lt;脚本 Token&gt;。切勿把 Token 放入 URL。</p><div class="codeBox"><div class="between">请求正文<button onclick="copy(this.parentNode.nextElementSibling.textContent)">${icon('copy', 16)}复制示例</button></div><pre>${esc(example)}</pre></div><div class="notice">示例答复：准备创建明天下午三点的会议提醒，是否继续？</div><small>遇到网络或应用错误时，请勿将错误文本作为下一条口述发送。</small>`,
+          '',
+          null,
+          'wide',
+        );
+      }
+      function tokenPanel() {
+        return `<div class="block"><div class="between wrap"><div>${tokenActive ? chip('已启用', 'on') : chip('未创建')}<small>　仅限脚本对话</small></div><div class="actions">${tokenActive ? '<button class="btn delete" onclick="revokeToken()">撤销</button>' : ''}<button class="btn" onclick="issueToken()">${tokenActive ? '轮换' : '创建'} Token</button></div></div></div>`;
+      }
+      function issueToken() {
+        const create = () => {
+          tokenActive = true;
+          syncSettings();
+          const token =
+            'demo_' +
+            Array.from(crypto.getRandomValues(new Uint8Array(18)), (n) => n.toString(16).padStart(2, '0')).join(
+              '',
+            );
+          modal(
+            '脚本 Token 已创建',
+            `<div class="notice warn">示例 Token 仅在此处显示一次，请立即复制。此原型不提供真实认证。</div><div class="input" id="tokenText">${token}</div><button class="primary" onclick="copy(document.getElementById('tokenText').textContent)">${icon('copy', 17)}复制 Token</button>`,
+          );
+        };
+        if (tokenActive)
+          confirmBox('轮换脚本 Token', '旧 Token 将立即失效，需要同步更新快捷指令。', '确认轮换', create);
+        else create();
+      }
+      function revokeToken() {
+        confirmBox(
+          '撤销脚本 Token',
+          '撤销后外部快捷指令将无法使用此 Token。',
+          '确认撤销',
+          () => {
+            tokenActive = false;
+            syncSettings('脚本 Token 已撤销');
+          },
+          true,
+        );
+      }
+      function providerPage() {
+        return (
+          section('模型服务 · ' + providers.length, 'editProvider()', '添加上游') +
+          `<div class="block">${providers.map((p) => `<div><div class="config">${face({ icon: 'server', color: 'gray' })}<div class="grow"><b>${esc(p.name)}</b><small>${esc(p.url)}</small></div>${ib('pen', '编辑 ' + p.name, `editProvider('${p.id}')`)}${ib('trash', '删除 ' + p.name, `deleteProvider('${p.id}')`, 'delete')}</div><div class="chips" style="margin-top:14px">${p.models.map((m) => chip(m.name)).join('') || chip('暂无模型')}</div></div>`).join('') || '<div class="empty">尚未配置上游</div>'}</div><div class="notice info">对话使用 Responses API。相同的模型 ID 按上游区分，图片与工具能力需要单独配置。保存后密钥仅显示掩码。</div>`
+        );
+      }
+      function address(raw, full = false) {
+        if (!raw || /[?#\s]/.test(raw) || (/^[a-z][\w+.-]*:\/\//i.test(raw) && !/^https?:\/\//i.test(raw)))
+          return '';
+        try {
+          const value = /^https?:\/\//i.test(raw) ? raw : 'http://' + raw,
+            url = new URL(value);
+          if (!url.hostname || url.username || url.password || !['http:', 'https:'].includes(url.protocol))
+            return '';
+          return full ? value : value.replace(/\/+$/, '');
+        } catch {
+          return '';
+        }
+      }
+      function editProvider(id) {
+        const p = find(providers, id) || { id: uid(), models: [] };
+        let rows = p.models.map((m) => ({ ...m }));
+        const d = modal(
+          id ? '编辑上游' : '添加上游',
+          field('providerName', '上游名称', p.name, '例如：本地服务') +
+            field('baseUrl', '基础地址', p.url, '192.168.1.20:8000/v1', '缺省协议为 HTTP，不会自动追加 /v1。') +
+            '<div id="addresses"></div>' +
+            field(
+              'apiKey',
+              'API 密钥（可选）',
+              '',
+              p.key ? '••••••••　留空则保持不变' : '请勿输入真实密钥',
+              'password',
+            ) +
+            (p.key ? tick('clearKey', '移除已保存的密钥', false) : '') +
+            `<div class="between wrap"><b>模型列表</b><div class="row"><button class="link" id="manualModel">${icon('plus', 16)}手动添加</button><button class="btn" id="fetchModels">${icon('download', 16)}拉取模型</button></div></div><div id="modelRows"></div><div id="modelError" class="error" role="alert"></div>`,
+          '保存上游',
+          (box) => {
+            const name = textVal('providerName'),
+              url = address(textVal('baseUrl'));
+            if (!name) return error('providerName', '请输入上游名称');
+            if (!url) return error('baseUrl', '请输入有效的 HTTP(S) 地址，不含账号、密码、查询串或片段');
+            if (rows.some((m) => !m.name) || new Set(rows.map((m) => m.name)).size !== rows.length)
+              return ($('#modelError').textContent = '模型 ID 必须填写，且同一上游中不能重复。');
+            if (p.models.some((m) => !find(rows, m.id) && modelUsed(m.id)))
+              return ($('#modelError').textContent = '有模型正在使用，请先解除绑定或保留该模型。');
+            Object.assign(p, {
+              name,
+              url,
+              key: !!textVal('apiKey') || (p.key && !$('#clearKey')?.checked),
+              models: rows,
+            });
+            if (!id) providers.push(p);
+            closeLayer(box);
+            syncSettings('上游与模型已保存');
+          },
+          'wide',
+        );
+        const update = () => {
+          const url = address(textVal('baseUrl'));
+          $('#addresses').innerHTML = url
+            ? `<div class="notice info">POST　${esc(url)}/responses<br>GET　 ${esc(url)}/models${url.startsWith('http:') ? '<br><b style="color:var(--rust)">HTTP 将明文传输消息、图片和密钥。</b>' : ''}</div>`
+            : textVal('baseUrl')
+              ? '<div class="error">地址格式不正确，请检查协议与路径。</div>'
+              : '';
+        };
+        $('#baseUrl').addEventListener('input', update);
+        update();
+        function draw() {
+          const list = d.querySelector('#modelRows');
+          list.innerHTML =
+            rows
+              .map(
+                (m, i) =>
+                  `<div class="row modelRow"><input class="input grow" aria-label="模型 ID ${i + 1}" value="${esc(m.name)}" placeholder="模型 ID">${tick('vision' + i, '图片', m.vision)}${tick('tools' + i, '工具', m.tools)}<button class="ico delete" aria-label="移除模型 ${i + 1}">${icon('close', 17)}</button></div>`,
+              )
+              .join('') || '<p class="info">可手动输入模型 ID，或从上游拉取后选择导入。</p>';
+          all('.modelRow', list).forEach((r, i) => {
+            const [name, vision, tools] = all('input', r);
+            name.oninput = () => (rows[i].name = name.value.trim());
+            vision.onchange = () => (rows[i].vision = vision.checked);
+            tools.onchange = () => (rows[i].tools = tools.checked);
+            r.querySelector('button').onclick = () => {
+              if (modelUsed(rows[i].id)) return toast('模型正在使用，请先解除绑定');
+              rows.splice(i, 1);
+              draw();
+            };
+          });
+        }
+        draw();
+        $('#manualModel').onclick = () => {
+          rows.push(model(uid(), '', false, false));
+          draw();
+          all('.modelRow .input', d).at(-1).focus();
+        };
+        $('#fetchModels').onclick = () => {
+          const url = address(textVal('baseUrl'));
+          if (!url) return error('baseUrl', '请先填写有效的上游地址');
+          if (!online) return toast('无法拉取模型，现有配置已保留');
+          const available = ['GPT-4o', 'GPT-4o mini', 'GPT-4.1', 'GPT-4.1 mini', 'Qwen3-8B'].filter(
+            (n) => !rows.some((m) => m.name === n),
+          );
+          if (!available.length) return toast('没有可导入的新模型，现有配置已保留');
+          modal(
+            '选择导入模型',
+            `<p class="info">${esc(url)}/models · 示例结果</p><div>${available.map((n, i) => tick('import' + i, n, false)).join('')}</div><small>导入后请手动勾选已验证的模型能力。</small>`,
+            '导入所选',
+            (box) => {
+              const names = available.filter((_, i) => $('#import' + i).checked);
+              if (!names.length) return toast('请至少选择一个模型');
+              rows.push(...names.map((n) => model(uid(), n, false, false)));
+              closeLayer(box);
+              draw();
+            },
+          );
+        };
+      }
+      function modelUsed(id) {
+        return (
+          agents.some((a) => a.model === id) ||
+          chats.some((c) => c.model === id && agentBy(c.aid)) ||
+          auxModel === id ||
+          mid === id
+        );
+      }
+      function deleteProvider(id) {
+        const p = find(providers, id);
+        if (p.models.some((m) => modelUsed(m.id)))
+          return modal('上游正在使用', '<p>请先更换使用该上游的助手、辅助模型或会话模型，再删除此上游。</p>');
+        confirmBox(
+          '删除上游',
+          `确认删除「${p.name}」及其模型配置？`,
+          '删除',
+          () => {
+            providers = providers.filter((x) => x !== p);
+            syncSettings('上游已删除');
+          },
+          true,
+        );
+      }
+      function mcpPage() {
+        return (
+          section('MCP 服务 · ' + services.length, 'editService()', '添加服务') +
+          `<div class="block">${services.map((s) => `<div><div class="config">${face({ icon: s.kind === 'http' ? 'globe' : 'code', color: 'gray' })}<div class="grow"><div class="row wrap"><b>${esc(s.name)}</b>${chip(s.enabled ? '已启用' : '已停用', s.enabled ? 'on' : '')}</div><small>${s.kind === 'http' ? 'Streamable HTTP' : '本机 stdio'} · ${s.tools.length} 个工具</small></div>${ib('pen', '编辑 ' + s.name, `editService('${s.id}')`)}${ib('trash', '删除 ' + s.name, `deleteService('${s.id}')`, 'delete')}</div><div class="chips" style="margin-top:12px">${s.tools.map((t) => chip(t)).join('')}</div><div class="between wrap" style="margin-top:12px"><button class="link" onclick="toggleService('${s.id}')">${s.enabled ? '停用' : '启用'}</button><div class="actions"><button class="btn" onclick="testService('${s.id}')">测试连接</button><button class="btn" onclick="discover('${s.id}')">发现工具</button></div></div></div>`).join('') || '<div class="empty">没有配置 MCP 服务</div>'}</div><div class="notice info">工具需要在助手设置中单独授权。手动模式下，每次操作都需要确认。<br><button class="link" onclick="settings('agents')">管理助手授权 ${icon('right', 15)}</button></div>`
+        );
+      }
+      function toggleService(id) {
+        const s = find(services, id);
+        s.enabled = !s.enabled;
+        syncSettings(s.enabled ? '服务已启用' : '服务已停用');
+      }
+      function testService(id) {
+        const s = find(services, id);
+        modal(
+          '测试连接',
+          `<div class="row">${face({ icon: 'tools' })}<b>${esc(s.name)}</b></div><div class="notice ${!s.enabled || !online ? 'warn' : ''}">${!s.enabled ? '服务已停用，请先启用。' : !online ? '连接失败，请检查网络后重试。' : '模拟连接成功 · ' + (s.kind === 'http' ? 'Streamable HTTP' : '本机 stdio')}</div><p class="info">此原型不连接真实端点或执行本机程序。</p>`,
+        );
+      }
+      function discover(id) {
+        const s = find(services, id);
+        if (!s.enabled || !online) return testService(id);
+        const data = s.tools.length ? s.tools : ['查询信息', '写入记录'];
+        modal(
+          '发现工具',
+          `<p class="info">${esc(s.name)} · 发现 ${data.length} 个示例工具</p><div class="block">${data.map((t) => `<div class="row">${icon('tools', 18)}${esc(t)}</div>`).join('')}</div><small>更新工具列表不会自动授权给助手。</small>`,
+          '更新列表',
+          (d) => {
+            s.tools = data;
+            closeLayer(d);
+            syncSettings('工具列表已更新');
+          },
+        );
+      }
+      function editService(id) {
+        const s = find(services, id) || { id: uid(), kind: 'http', enabled: true, tools: [] };
+        const d = modal(
+          id ? '编辑 MCP 服务' : '添加 MCP 服务',
+          field('serviceName', '服务名称', s.name, '例如：工作日程') +
+            select(
+              'kind',
+              '连接方式',
+              [
+                ['http', 'Streamable HTTP'],
+                ['stdio', '本机 stdio'],
+              ],
+              s.kind,
+            ) +
+            `<div class="stack" id="httpFields">${field('endpoint', '完整 MCP 端点', s.endpoint, 'https://example.com/mcp', 'text', '直接使用完整地址，不拼接模型服务路径。')}${field('auth', '认证信息（可选）', '', s.key ? '••••••••　留空则保持不变' : 'Bearer …（请勿输入真实凭据）', 'password')}${s.key ? tick('clearAuth', '移除已保存的认证信息', false) : ''}</div><div class="stack" id="stdioFields">${field('cmd', '可执行程序', s.cmd, 'node')}${area('args', '启动参数（每行一个）', s.args, 'server.js\n--stdio')}${area('env', '环境变量（每行 KEY=VALUE）', '', s.env ? '已配置，留空则保持不变' : '仅填写必要变量，请勿输入真实密钥', 2)}${s.env ? tick('clearEnv', '移除已保存的环境变量', false) : ''}<div class="notice warn">本机服务可使用服务器权限运行程序，请仅配置可信程序和独立参数。</div></div>` +
+            tick('enabled', '启用服务', s.enabled),
+          '保存服务',
+          (box) => {
+            const name = textVal('serviceName'),
+              kind = textVal('kind'),
+              endpoint = address(textVal('endpoint'), true),
+              cmd = textVal('cmd'),
+              args = textVal('args'),
+              env = textVal('env');
+            if (!name) return error('serviceName', '请输入服务名称');
+            if (kind === 'http' && !endpoint) return error('endpoint', '请输入有效的 HTTP(S) 完整端点');
+            if (kind === 'stdio' && !cmd) return error('cmd', '请输入可执行程序');
+            if (kind === 'stdio' && env && env.split('\n').some((line) => !/^\w+=/.test(line)))
+              return error('env', '请按每行 KEY=VALUE 的格式填写');
+            const changed =
+              id &&
+              (kind !== s.kind || (kind === 'http' ? endpoint !== s.endpoint : cmd !== s.cmd || args !== s.args));
+            if (changed) clearTools(s);
+            Object.assign(s, {
+              name,
+              kind,
+              endpoint: kind === 'http' ? endpoint : '',
+              key: kind === 'http' && (!!textVal('auth') || (s.key && !$('#clearAuth')?.checked)),
+              cmd: kind === 'stdio' ? cmd : '',
+              args: kind === 'stdio' ? args : '',
+              env: kind === 'stdio' && (!!env || (s.env && !$('#clearEnv')?.checked)),
+              enabled: $('#enabled').checked,
+            });
+            if (!id) services.push(s);
+            closeLayer(box);
+            syncSettings(changed ? '服务已更换，请重新发现工具并授权' : '服务已保存');
+          },
+          'wide',
+        );
+        const kind = d.querySelector('#kind');
+        kind.onchange = () => {
+          $('#httpFields').hidden = kind.value !== 'http';
+          $('#stdioFields').hidden = kind.value !== 'stdio';
+        };
+        kind.onchange();
+      }
+      function clearTools(s) {
+        for (const a of agents) a.allow = a.allow.filter((k) => !k.startsWith(s.id + ':'));
+        s.tools = [];
+      }
+      function deleteService(id) {
+        const s = find(services, id);
+        confirmBox(
+          '删除 MCP 服务',
+          `删除「${s.name}」会移除相关助手授权，保留历史工具记录。`,
+          '删除',
+          () => {
+            clearTools(s);
+            services = services.filter((x) => x !== s);
+            syncSettings('服务已删除');
+          },
+          true,
+        );
+      }
+      function securityPage() {
+        return (
+          `<div class="notice"><div class="row">${icon('lock', 18)}<b>${access}</b>${chip('完整权限', 'on')}</div><p class="info" style="margin-top:8px">受信任的内网直连免登录。回环、代理及外网访问需独立认证，请仅向可信设备开放。</p></div>` +
+          section('网页访问') +
+          `<div class="block"><div class="between"><div><b>访问密码</b><p class="info">${hasPassword ? '已设置 · 修改后外部登录将失效' : '未设置 · 仅限内网首次设置'}</p></div><button class="btn" onclick="changePassword()">${hasPassword ? '修改密码' : '设置密码'}</button></div><div class="between"><div><b>外部登录</b><p class="info">单账号，仅需访问密码。</p></div><button class="btn" onclick="closeLayer();login()">${access === '内网直连' ? '预览登录' : '退出登录'}</button></div></div>` +
+          section('脚本 Token') +
+          tokenPanel() +
+          `<div class="info">与网页登录密码分开管理，仅用于快捷指令对话。内网直连可省略。</div>` +
+          section('访问记录') +
+          `<div class="block"><div class="between"><div>网页 · ${access}<small>　当前连接</small></div>${chip('已连接', 'on')}</div><div class="between"><div>快捷指令 · 代理访问<small>　今天 09:20</small></div>${chip('认证成功', 'on')}</div><div class="between"><div>网页 · 外部访问<small>　昨天 19:42</small></div>${chip('已拒绝', 'orange')}</div></div><p class="info">以上为示例数据，不保存凭据或访问日志。</p>`
+        );
+      }
+      function changePassword() {
+        modal(
+          hasPassword ? '修改访问密码' : '设置访问密码',
+          '<div class="notice warn">仅预览表单，不保存密码。请勿输入真实密码。</div>' +
+            field('newPass', '新密码', '', '至少 8 个字符', 'password') +
+            field('again', '确认密码', '', '再次输入新密码', 'password'),
+          '保存密码',
+          (d) => {
+            if ($('#newPass').value.length < 8) return error('newPass', '密码至少需要 8 个字符');
+            if ($('#newPass').value !== $('#again').value) return error('again', '两次输入的密码不一致');
+            hasPassword = true;
+            closeLayer(d);
+            if (access !== '内网直连') {
+              closeLayer();
+              login();
+            } else syncSettings('密码设置演示完成');
+          },
+        );
+      }
+      function login() {
+        stopVoice();
+        if (smallScreen()) sidebar(false);
+        let failures = 0;
+        const d = layer(
+          `<div class="loginCard stack"><div class="brandName">${logo}</div><h2>进入个人空间</h2><p class="info">当前为外部访问，请验证访问密码。</p><div id="loginContent" class="stack"></div><button class="link" id="firstLogin">预览未设置密码状态</button><button class="btn" onclick="access='内网直连';closeLayer();refresh()">返回内网预览</button></div>`,
+          'login',
+          true,
+        );
+        d.ariaLabel = '登录 LiteChat';
+        const show = (initialized) => {
+          $('#firstLogin').textContent = initialized ? '预览未设置密码状态' : '返回密码登录';
+          $('#firstLogin').onclick = () => show(!initialized);
+          $('#loginContent').innerHTML = initialized
+            ? field(
+                'pass',
+                '访问密码',
+                '',
+                '请输入访问密码',
+                'password',
+                '演示密码：litechat　请勿填写真实密码。',
+              ) + '<button class="primary" id="enter">登录</button>'
+            : '<div class="notice warn">尚未设置访问密码，外部登录不可用。请在受信任的内网中打开「设置 → 访问安全」完成首次设置。</div>';
+          if (!initialized) return;
+          const enter = $('#enter'),
+            pass = $('#pass');
+          pass.focus();
+          pass.onkeydown = (e) => {
+            if (e.key === 'Enter') enter.click();
+          };
+          enter.onclick = () => {
+            if (pass.value === 'litechat') {
+              access = '密码登录';
+              closeLayer(d);
+              refresh();
+              return;
+            }
+            error('pass', '验证失败，请检查密码后重试。');
+            if (++failures % 3 === 0) {
+              let secs = 10;
+              enter.disabled = true;
+              $('#firstLogin').disabled = true;
+              enter.textContent = `请 ${secs} 秒后重试`;
+              const timer = setInterval(() => {
+                if (!d.open || !--secs) {
+                  clearInterval(timer);
+                  enter.disabled = false;
+                  enter.textContent = '登录';
+                  d.querySelector('#firstLogin').disabled = false;
+                } else enter.textContent = `请 ${secs} 秒后重试`;
+              }, 1000);
+            }
+          };
+        };
+        show(hasPassword);
+      }
+    </script>
+  </body>
+</html>
