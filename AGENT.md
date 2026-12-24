@@ -6,6 +6,9 @@ LiteChat 是个人单账号 AI 对话应用。本工作区包含项目规划与�
 
 - [LiteChat-项目规划.md](./LiteChat-项目规划.md)：功能与接口的设计依据。第 1–2 节为使用流程与模块边界；第 3 节为内网、同机 Nginx 和认证；第 4–5 节为上游模型、助手、MCP 和确认流程；第 6 节为快捷指令 HTTP 契约；第 7 节为网页、WebSocket、语音与 PWA；第 8–9 节为持久化约束与验收场景。
 - [index.html](./index.html)：可直接在浏览器打开的单文件界面原型，内嵌 CSS、SVG 与 JavaScript。`refresh`、`renderTurns` 负责聊天状态及历史，`settings` 组织五组设置，`login` 展示外部访问流程。会话与配置仅存于当前页面；回复、认证、连接及工具执行为模拟，不能用于真实服务或填写真实凭据。图片在本地预览，语音由浏览器能力决定。
+  - 原型供 AI 参考界面与交互，保持单文件、无构建依赖。`iconButton`、`setIconButton`、`chip`、`codeBox`、`attachmentButton` 复用图标按钮、状态、代码块与附件；`layer`、`modal`、`confirmBox`、`pop` 负责浮层。动态文本通过 `esc` 转义或写入 `textContent`。
+  - `pages` 统一定义设置分组的图标、标题与渲染函数；上游、助手和 MCP 通过 `configList` 生成列表与操作入口。`formField` 统一标签、帮助和错误提示；`secretField` 与 `hasSecret` 仅模拟是否已配置凭据。回归检查上游路径预览、模型导入、凭据留空与清除、MCP 协议切换和助手授权失效。
+  - `canGenerate` 共用发送与重试校验，`demoReply` 提供示例文本，`finishJob` 结束模拟生成，`invalidReason` 统一检查工具授权和确认期限。
   - 视觉规范：默认深色，保留浅色。通过 `:root` 与 `data-theme` 管理色彩，墨灰底、青色强调、线性图标。空会话使用静态 SVG 波形，进入对话后隐藏。回归时在两种主题分别检查欢迎页、消息、工具确认、设置与登录页的可读性。
   - 侧栏顶部搜索图标位于折叠按钮左侧，支持跨来源搜索；历史只设「网页」「Siri」两项，默认显示网页。顶部选择助手，输入栏选择模型。`agentIcons` 定义可选图标，`iconPicker` 用于新建和编辑助手。
   - `messageView`、`usageView` 按规划第 4.4 节展示回复用量。`demoUsage` 仅提供原型示例。检查桌面移入移出、手机单击切换与收起、缺失值、停止、重试及工具按钮不误触。
