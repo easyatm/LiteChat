@@ -1,0 +1,19 @@
+{
+  "name": "LiteChat",
+  "short_name": "LiteChat",
+  "description": "个人自用的单账号 AI 对话空间",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#101215",
+  "theme_color": "#101215",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

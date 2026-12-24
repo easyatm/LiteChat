@@ -1,0 +1,17 @@
+node_modules/
+/web/dist/
+/dist/
+.vite/
+coverage/
+
+/data/
+*.sqlite
+*.sqlite-*
+.master.key
+.env
+.env.*
+!.env.example
+
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,561 @@
+import { reactive, computed } from 'vue';
+import { apiRequest, setCsrfToken, setUnauthorizedHandler } from './api.js';
+import { LiteChatSocket } from './ws.js';
+
+// 全局响应式状态管理（单一数据源）
+
+export const state = reactive({
+  initialized: false,
+  serverUnreachable: false,
+  authenticated: false,
+  trustedLan: false,
+  accessMode: '内网直连',
+  passwordInitialized: false,
+  tokenConfigured: false,
+  tokenCreatedAt: null,
+  isHttps: false,
+
+  theme: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
+  online: navigator.onLine,
+  wsConnected: false,
+  wsDisconnected: false,
+
+  // 布局状态
+  sidebarCollapsed: false,
+  drawerOpen: false,
+  sourceFilter: 'web', // 'web' | 'siri'
+
+  // 全页资料空间状态
+  libraryOpen: false,
+  libraryScopeConvId: '', // '' 表示全局，非空表示仅此对话
+  libraryTargetFileId: '',
+  libraryReading: false,
+
+  // 弹窗状态
+  settingsOpen: false,
+  settingsTab: 'models', // models | agents | siri | mcp | security
+  searchOpen: false,
+  aboutOpen: false,
+  installOpen: false,
+  confirmDialog: null, // { title, message, confirmText, danger, onConfirm }
+  draftPreview: null, // 仅未发送草稿附件使用
+
+  // 配置数据
+  providers: [],
+  agents: [],
+  services: [],
+  bindings: {
+    webDefaultAgentId: '',
+    siriAgentId: '',
+    auxProviderId: '',
+    auxModelId: '',
+  },
+
+  // 会话与消息
+  chats: [],
+  activeChatId: '',
+  activeChat: null,
+  messages: [],
+  busyMap: {}, // conversationId -> boolean
+
+  // 新会话或当前选中的助手/模型/思考深度
+  selectedAgentId: '',
+  selectedProviderId: '',
+  selectedModelId: '',
+  selectedReasoningEffort: '',
+
+  // 每个会话独立保存草稿文本与未发送附件
+  draftText: '',
+  draftAttachments: [], // Array<{ id, name, mimeType, sizeBytes, isImage }>
+  draftsMap: {}, // convId | 'start' -> { text, attachments }
+
+  // 移动端点击展开的消息用量 ID
+  expandedUsageMsgId: '',
+
+  // Toast 提示
+  toastText: '',
+});
+
+let toastTimer = null;
+let socket = null;
+
+export function showToast(text) {
+  state.toastText = String(text || '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    state.toastText = '';
+  }, 3000);
+}
+
+export function toggleTheme() {
+  state.theme = state.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = state.theme;
+  localStorage.setItem('litechat_theme', state.theme);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  }
+}
+
+export const allModels = computed(() =>
+  state.providers.flatMap((p) =>
+    p.models.map((m) => ({
+      ...m,
+      providerName: p.name,
+      providerBaseUrl: p.baseUrl,
+      key: `${p.id}::${m.modelId}`,
+    })),
+  ),
+);
+
+export const selectedAgent = computed(() => {
+  const id = state.activeChat ? state.activeChat.agentId : state.selectedAgentId;
+  return state.agents.find((a) => a.id === id) || null;
+});
+
+export const currentModel = computed(() => {
+  const pId = state.activeChat ? state.activeChat.providerId : state.selectedProviderId;
+  const mId = state.activeChat ? state.activeChat.modelId : state.selectedModelId;
+  return allModels.value.find((m) => m.providerId === pId && m.modelId === mId) || null;
+});
+
+export const isActiveReadOnly = computed(() => {
+  if (!state.activeChat) return false;
+  return state.activeChat.readOnly || state.activeChat.source === 'siri' || !state.activeChat.agentId;
+});
+
+export const isActiveBusy = computed(() => {
+  if (!state.activeChatId) return false;
+  return Boolean(state.busyMap[state.activeChatId]);
+});
+
+export const activePendingToolCall = computed(() => {
+  for (const msg of state.messages) {
+    const tc = (msg.toolCalls || []).find((c) => c.state === 'pending');
+    if (tc) return tc;
+  }
+  return null;
+});
+
+export function getModelLabel(providerId, modelId) {
+  const found = allModels.value.find((m) => m.providerId === providerId && m.modelId === modelId);
+  if (found) return `${found.providerName} · ${found.modelId}`;
+  return modelId || '模型不可用';
+}
+
+export function getAgentAuthorizedTools(agent) {
+  if (!agent) return [];
+  const allowSet = new Set(agent.allowedToolIds || []);
+  const out = [];
+  for (const s of state.services) {
+    if (!s.enabled) continue;
+    for (const t of s.tools || []) {
+      if (t.enabled !== false && allowSet.has(t.id)) {
+        out.push({ ...t, serviceName: s.name });
+      }
+    }
+  }
+  return out;
+}
+
+export function openConfirm({ title, message, confirmText = '确认', danger = false, onConfirm }) {
+  state.confirmDialog = { title, message, confirmText, danger, onConfirm };
+}
+
+export function closeConfirm() {
+  state.confirmDialog = null;
+}
+
+function saveCurrentDraft() {
+  const key = state.activeChatId || 'start';
+  state.draftsMap[key] = {
+    text: state.draftText,
+    attachments: [...state.draftAttachments],
+  };
+}
+
+function restoreDraft(convId) {
+  const key = convId || 'start';
+  const saved = state.draftsMap[key];
+  state.draftText = saved?.text || '';
+  state.draftAttachments = saved?.attachments ? [...saved.attachments] : [];
+}
+
+function syncNewChatSelection() {
+  if (state.activeChatId) return;
+  const defId = state.bindings.webDefaultAgentId;
+  const defAgent = state.agents.find((a) => a.id === defId) || null;
+  if (defAgent) {
+    state.selectedAgentId = defAgent.id;
+    state.selectedProviderId = defAgent.providerId;
+    state.selectedModelId = defAgent.modelId;
+    state.selectedReasoningEffort = defAgent.reasoningEffort || '';
+  } else if (state.selectedAgentId) {
+    const existing = state.agents.find((a) => a.id === state.selectedAgentId);
+    if (!existing) {
+      state.selectedAgentId = '';
+      state.selectedProviderId = '';
+      state.selectedModelId = '';
+      state.selectedReasoningEffort = '';
+    }
+  }
+}
+
+function handleWsEvent(event, data) {
+  if (event === 'ws.unauthorized') {
+    state.authenticated = false;
+    state.wsConnected = false;
+    return;
+  }
+  if (event === 'ws.ready') {
+    state.wsConnected = true;
+    if (state.activeChatId) {
+      socket?.send('chat.resume', { conversationId: state.activeChatId });
+    }
+    return;
+  }
+  if (event === 'chat.sync') {
+    if (data.conversation && data.conversation.id === state.activeChatId) {
+      state.activeChat = data.conversation;
+      state.messages = data.messages || [];
+      state.busyMap[state.activeChatId] = Boolean(data.busy);
+    }
+    return;
+  }
+  if (event === 'chat.started') {
+    const conv = data.conversation;
+    if (!conv) return;
+    state.busyMap[conv.id] = true;
+    // 更新或插入会话列表
+    const idx = state.chats.findIndex((c) => c.id === conv.id);
+    if (idx >= 0) {
+      state.chats[idx] = { ...state.chats[idx], ...conv };
+      const [moved] = state.chats.splice(idx, 1);
+      state.chats.unshift(moved);
+    } else {
+      state.chats.unshift({ ...conv, fileCount: data.userMessage?.files?.length || 0 });
+    }
+
+    // 如果是在新会话上发起的发送，切换到新建会话
+    if (!state.activeChatId && conv.source === 'web') {
+      state.activeChatId = conv.id;
+      state.activeChat = conv;
+      state.sourceFilter = 'web';
+      state.messages = [];
+      delete state.draftsMap.start;
+    }
+
+    if (state.activeChatId === conv.id) {
+      if (data.userMessage && !state.messages.some((m) => m.id === data.userMessage.id)) {
+        state.messages.push(data.userMessage);
+      }
+      if (data.replacedMessageId) {
+        state.messages = state.messages.filter((m) => m.id !== data.replacedMessageId);
+      }
+      if (data.assistantMessage && !state.messages.some((m) => m.id === data.assistantMessage.id)) {
+        state.messages.push(data.assistantMessage);
+      }
+      // 更新会话文件数
+      if (data.userMessage?.files?.length) {
+        const cItem = state.chats.find((c) => c.id === conv.id);
+        if (cItem) cItem.fileCount = (cItem.fileCount || 0) + data.userMessage.files.length;
+      }
+    }
+    return;
+  }
+  if (event === 'chat.delta') {
+    if (data.conversationId !== state.activeChatId) return;
+    const msg = state.messages.find((m) => m.id === data.messageId);
+    if (msg) {
+      msg.text = `${msg.text || ''}${data.delta || ''}`;
+    }
+    return;
+  }
+  if (event === 'tool.pending') {
+    state.busyMap[data.conversationId] = false;
+    if (data.conversationId === state.activeChatId) {
+      const msg = state.messages.find((m) => m.id === data.messageId);
+      if (msg) {
+        msg.status = 'pending_confirm';
+        if (data.text) msg.text = data.text;
+        if (data.usage !== undefined) msg.usage = data.usage;
+        if (data.durationMs !== undefined) msg.durationMs = data.durationMs;
+        msg.toolCalls = msg.toolCalls || [];
+        if (data.toolCall && !msg.toolCalls.some((t) => t.id === data.toolCall.id)) {
+          msg.toolCalls.push(data.toolCall);
+        }
+      }
+    }
+    return;
+  }
+  if (event === 'tool.result') {
+    if (data.conversationId === state.activeChatId && data.toolCall) {
+      let found = false;
+      for (const msg of state.messages) {
+        const idx = (msg.toolCalls || []).findIndex((t) => t.id === data.toolCall.id);
+        if (idx >= 0) {
+          msg.toolCalls[idx] = { ...msg.toolCalls[idx], ...data.toolCall };
+          found = true;
+          break;
+        }
+      }
+      // 自动授权的工具调用没有先触发 tool.pending，首次收到 tool.result 时直接插入对应助手消息
+      if (!found && data.messageId) {
+        const targetMsg = state.messages.find((m) => m.id === data.messageId);
+        if (targetMsg) {
+          targetMsg.toolCalls = targetMsg.toolCalls || [];
+          targetMsg.toolCalls.push(data.toolCall);
+        }
+      }
+    }
+    return;
+  }
+  if (event === 'chat.completed' || event === 'chat.stopped' || event === 'chat.error') {
+    if (data.conversationId) {
+      state.busyMap[data.conversationId] = false;
+    }
+    if (data.conversationId === state.activeChatId && data.messageId) {
+      const msg = state.messages.find((m) => m.id === data.messageId);
+      if (msg) {
+        if (typeof data.text === 'string' && data.text) msg.text = data.text;
+        msg.status =
+          data.status ||
+          (event === 'chat.stopped' ? 'stopped' : event === 'chat.error' ? 'error' : 'completed');
+        msg.statusText = data.statusText || (event === 'chat.error' ? data.error || '' : '');
+        if (data.usage !== undefined) msg.usage = data.usage;
+        if (data.durationMs !== undefined) msg.durationMs = data.durationMs;
+      }
+    } else if (event === 'chat.error' && data.error) {
+      showToast(data.error);
+    }
+  }
+}
+
+export function ensureSocket() {
+  if (!socket) {
+    socket = new LiteChatSocket({
+      onEvent: handleWsEvent,
+      onStatus: (connected) => {
+        state.wsConnected = connected;
+        if (connected) state.wsDisconnected = false;
+        else if (state.authenticated) state.wsDisconnected = true;
+      },
+    });
+  }
+  socket.connect();
+}
+
+export function disconnectSocket() {
+  socket?.disconnect();
+  state.wsConnected = false;
+}
+
+export async function bootstrapApp() {
+  setUnauthorizedHandler(() => {
+    state.authenticated = false;
+    state.accessMode = '未登录';
+    disconnectSocket();
+  });
+
+  try {
+    state.serverUnreachable = false;
+    const auth = await apiRequest('/api/auth/status');
+    state.authenticated = auth.authenticated;
+    state.trustedLan = auth.trustedLan;
+    state.accessMode = auth.accessMode;
+    state.passwordInitialized = auth.passwordInitialized;
+    state.tokenConfigured = auth.tokenConfigured;
+    state.isHttps = auth.isHttps;
+    setCsrfToken(auth.csrfToken);
+
+    if (auth.authenticated) {
+      await loadWorkspaceData();
+      ensureSocket();
+    }
+  } catch (err) {
+    state.serverUnreachable = true;
+    showToast(err.message || '连接服务失败');
+  } finally {
+    state.initialized = true;
+  }
+}
+
+export async function loadWorkspaceData() {
+  const [settingsRes, chatsRes] = await Promise.all([
+    apiRequest('/api/settings/bootstrap'),
+    apiRequest('/api/chats'),
+  ]);
+  state.providers = settingsRes.providers || [];
+  state.agents = settingsRes.agents || [];
+  state.services = settingsRes.services || [];
+  state.bindings = settingsRes.bindings || {
+    webDefaultAgentId: '',
+    siriAgentId: '',
+    auxProviderId: '',
+    auxModelId: '',
+  };
+  state.passwordInitialized = Boolean(settingsRes.security?.passwordInitialized);
+  state.tokenConfigured = Boolean(settingsRes.security?.tokenConfigured);
+  state.tokenCreatedAt = settingsRes.security?.tokenCreatedAt || null;
+  state.chats = chatsRes.chats || [];
+
+  // 如果当前打开的会话关联助手被删除，同步更新状态
+  if (state.activeChatId) {
+    const latest = state.chats.find((c) => c.id === state.activeChatId);
+    if (latest) {
+      state.activeChat = latest;
+    }
+  } else {
+    syncNewChatSelection();
+  }
+}
+
+export async function refreshSettings() {
+  const settingsRes = await apiRequest('/api/settings/bootstrap');
+  state.providers = settingsRes.providers || [];
+  state.agents = settingsRes.agents || [];
+  state.services = settingsRes.services || [];
+  state.bindings = settingsRes.bindings;
+  state.passwordInitialized = Boolean(settingsRes.security?.passwordInitialized);
+  state.tokenConfigured = Boolean(settingsRes.security?.tokenConfigured);
+  state.tokenCreatedAt = settingsRes.security?.tokenCreatedAt || null;
+  const chatsRes = await apiRequest('/api/chats');
+  state.chats = chatsRes.chats || [];
+  if (state.activeChatId) {
+    const refreshed = await apiRequest(`/api/chats/${state.activeChatId}`).catch(() => null);
+    if (refreshed) {
+      state.activeChat = refreshed.conversation;
+      state.messages = refreshed.messages;
+      state.busyMap[state.activeChatId] = Boolean(refreshed.busy);
+    }
+  } else {
+    syncNewChatSelection();
+  }
+}
+
+export function startNewChat() {
+  saveCurrentDraft();
+  state.activeChatId = '';
+  state.activeChat = null;
+  state.messages = [];
+  state.expandedUsageMsgId = '';
+  state.sourceFilter = 'web';
+  state.drawerOpen = false;
+  syncNewChatSelection();
+  restoreDraft('');
+}
+
+export async function openConversation(conversationId) {
+  saveCurrentDraft();
+  state.expandedUsageMsgId = '';
+  state.drawerOpen = false;
+  try {
+    const res = await apiRequest(`/api/chats/${conversationId}`);
+    state.activeChatId = res.conversation.id;
+    state.activeChat = res.conversation;
+    state.messages = res.messages || [];
+    state.busyMap[res.conversation.id] = Boolean(res.busy);
+    state.sourceFilter = res.conversation.source;
+    state.selectedAgentId = res.conversation.agentId || '';
+    state.selectedProviderId = res.conversation.providerId;
+    state.selectedModelId = res.conversation.modelId;
+    state.selectedReasoningEffort = res.conversation.reasoningEffort || '';
+    restoreDraft(res.conversation.id);
+  } catch (err) {
+    showToast(err.message || '打开对话失败');
+  }
+}
+
+export function sendWsMessage(text) {
+  if (!state.online) {
+    showToast('当前离线，消息不会自动提交');
+    return false;
+  }
+  const agent = selectedAgent.value;
+  if (!agent) {
+    showToast('请先选择或添加助手');
+    return false;
+  }
+  const model = currentModel.value;
+  if (!model) {
+    showToast('请先选择可用模型');
+    return false;
+  }
+  const cleanText = String(text || '').trim();
+  const draftIds = state.draftAttachments.map((a) => a.id);
+  if (!cleanText && draftIds.length === 0) {
+    showToast('请输入消息或添加附件');
+    return false;
+  }
+  if (!model.supportsVision && state.draftAttachments.some((a) => a.isImage)) {
+    showToast('当前模型不支持图片，请先切换模型');
+    return false;
+  }
+  const ok = socket?.send('chat.send', {
+    conversationId: state.activeChatId || '',
+    agentId: agent.id,
+    providerId: model.providerId,
+    modelId: model.modelId,
+    reasoningEffort: model.supportsReasoning !== false ? state.selectedReasoningEffort : '',
+    text: cleanText,
+    draftIds,
+  });
+  if (!ok) {
+    showToast('连接尚未就绪，请稍后重试');
+    return false;
+  }
+  state.draftText = '';
+  state.draftAttachments = [];
+  delete state.draftsMap[state.activeChatId || 'start'];
+  return true;
+}
+
+export function stopGeneration() {
+  if (!state.activeChatId) return;
+  socket?.send('chat.stop', { conversationId: state.activeChatId });
+}
+
+export function regenerateLastReply() {
+  if (!state.activeChatId || isActiveBusy.value || isActiveReadOnly.value) return;
+  const ok = socket?.send('chat.regenerate', { conversationId: state.activeChatId });
+  if (!ok) showToast('连接尚未就绪，请稍后重试');
+}
+
+export function confirmToolCall(toolCallId, approve) {
+  if (!state.activeChatId) return;
+  if (!state.online) {
+    showToast('离线时不能提交工具确认');
+    return;
+  }
+  const ok = socket?.send('tool.confirm', {
+    conversationId: state.activeChatId,
+    toolCallId,
+    approve,
+  });
+  if (!ok) showToast('连接尚未就绪，请稍后重试');
+}
+
+export function openLibrary({ conversationId = '', fileId = '' } = {}) {
+  state.libraryScopeConvId = conversationId;
+  state.libraryTargetFileId = fileId;
+  state.libraryReading = Boolean(fileId);
+  state.libraryOpen = true;
+  state.drawerOpen = false;
+}
+
+export function closeLibrary() {
+  state.libraryOpen = false;
+}
+
+// 监听网络在线/离线变化
+window.addEventListener('online', () => {
+  state.online = true;
+  if (state.authenticated) {
+    ensureSocket();
+    showToast('已恢复连接，未自动重发消息');
+  }
+});
+window.addEventListener('offline', () => {
+  state.online = false;
+  showToast('已离线，消息与工具确认不会自动提交');
+});

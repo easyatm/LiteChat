@@ -1,27 +1,58 @@
 # LiteChat 工作区说明
 
-LiteChat 是个人单账号 AI 对话应用。本工作区包含项目规划与单文件交互原型。**修改项目功能、接口或目录结构时，必须同步更新本文件、对应设计说明和相关测试。** 本文件用于定位职责与约束，使用说明与设计细节放在对应文档中。
+LiteChat 是个人自用的单账号 AI 对话应用（Vue 3 + Vite 网页/PWA、Node.js + Express + WebSocket + SQLite 后端、Siri / 快捷指令纯文本 HTTP 接口）。**修改项目功能、接口或目录结构时，必须同步更新本文件、对应设计说明和相关测试。** 本文件用于 AI 快速定位模块职责与跨模块约束。
 
-## 文件职责
+## 文档与原型
 
-- [LiteChat-项目规划.md](./LiteChat-项目规划.md)：功能与接口的设计依据。第 1–2 节为使用流程与模块边界；第 3 节为内网、同机 Nginx 和认证；第 4–5 节为上游模型、助手、MCP 和确认流程；第 6 节为快捷指令 HTTP 契约；第 7 节为网页、WebSocket、语音与 PWA；第 8–9 节为持久化约束与验收场景。
-- [index.html](./index.html)：可直接在浏览器打开的单文件界面原型，内嵌 CSS、SVG 与 JavaScript。`refresh`、`renderTurns` 负责聊天状态及历史，`settings` 组织五组设置，`login` 展示外部访问流程。会话与配置仅存于当前页面；回复、认证、连接及工具执行为模拟，不能用于真实服务或填写真实凭据。图片在本地预览，语音由浏览器能力决定。
-  - 原型供 AI 参考界面与交互，保持单文件、无构建依赖。`iconButton`、`setIconButton`、`chip`、`codeBox`、`attachmentButton` 复用图标按钮、状态、代码块与附件；`layer`、`modal`、`confirmBox`、`pop` 负责浮层。动态文本通过 `esc` 转义或写入 `textContent`。
-  - `pages` 统一定义设置分组的图标、标题与渲染函数；上游、助手和 MCP 通过 `configList` 生成列表与操作入口。`formField` 统一标签、帮助和错误提示；`secretField` 与 `hasSecret` 仅模拟是否已配置凭据。回归检查上游路径预览、模型导入、凭据留空与清除、MCP 协议切换和助手授权失效。
-  - `canGenerate` 共用发送与重试校验，`demoReply` 提供示例文本，`finishJob` 结束模拟生成，`invalidReason` 统一检查工具授权和确认期限。
-  - 视觉规范：默认深色，保留浅色。通过 `:root` 与 `data-theme` 管理色彩，墨灰底、青色强调、线性图标。空会话使用静态 SVG 波形，进入对话后隐藏。回归时在两种主题分别检查欢迎页、消息、工具确认、设置与登录页的可读性。
-  - 侧栏顶部搜索图标位于折叠按钮左侧，支持跨来源搜索；历史只设「网页」「Siri」两项，默认显示网页。顶部选择助手，输入栏选择模型。`agentIcons` 定义可选图标，`iconPicker` 用于新建和编辑助手。
-  - `messageView`、`usageView` 按规划第 4.4 节展示回复用量。`demoUsage` 仅提供原型示例。检查桌面移入移出、手机单击切换与收起、缺失值、停止、重试及工具按钮不误触。
-  - `openFiles(scope, fileId)` 在 `#library` 全页工作区浏览文件，省略会话时全局查询，传入会话限定范围，消息附件指定文件 ID。`#fileTree` 负责树形和列表导航，`showDocument` 在右栏直接展示内容、下载和定位消息。窄屏用 `showFileTree` 返回目录，`closeFiles` 还原聊天。已归档文件不使用弹窗，`previewDraft` 只预览未发送附件。
-  - `addTurn` 将附件关联到页面内的会话 `workspace`。规划第 7.4、8 节定义正式文件接口和隔离规则，原型不写入真实工作目录。用「京都三日游行程规划」检查两入口的树形切换、正文联动、窄屏返回和草稿恢复；检查 Siri、只读和空目录、同名附件、重命名及删除隔离。
-  - 界面回归：在桌面和窄屏检查主题、侧栏、搜索结果对应的来源、模型切换、发送和停止；检查助手图标保存后同步到列表、选择器和消息。语音启动时麦克风原位变为停止按钮，结束或出错后复原，不增加提示行。用「产品周会日程安排」检查逐项确认，用「海边露营装备清单」检查只读历史。验证五组设置、双入口绑定与删除、个人空间的外部登录预览及「关于 LiteChat」中的断线演示。刷新页面可还原示例状态。
-- [AGENT.md](./AGENT.md)：工作区职责索引及跨模块约束。
+- `LiteChat-项目规划.md`：功能与验收依据。
+- `index.html`：单文件界面与交互参考原型（保留不动，不参与构建）。
+- `README.md`：面向使用者的运行、部署与 Nginx 配置说明。
+
+## 工程文件职责
+
+- `package.json`：根工程配置与脚本（`dev:server`、`dev:web`、`build`、`start`、`test`）。运行要求 Node.js >= 22.5（使用内置 `node:sqlite`）。
+- `vite.config.js`：Vite 构建配置，前端根目录为 `web/`，构建输出到 `web/dist/`，开发态监听 `0.0.0.0:8421` 并代理 `/api` 与 `/ws` 到 `127.0.0.1:8420`；线上后端默认监听 `0.0.0.0:8420`。
+
+### 后端 (`server/`)
+
+- `server/index.js`：服务总入口，组装 Express 应用、挂载共享端口 WebSocket、托管 `web/dist/` 静态资源、定期清理过期草稿与失效待确认工具调用、优雅退出回收 stdio 子进程。
+- `server/config.js`：运行端口、数据目录（`data/`）、附件限制、超时参数、安全 Cookie 与限流常量。
+- `server/db.js`：SQLite（WAL + 外键）建表与迁移、`runTransaction` 同步事务、服务重启状态恢复（将 `running` 消息置为不完整、`executing` 工具置为 `unknown`）、键值设置与脱敏审计日志。
+- `server/security/access.js`：HTTP 与 WebSocket 共用的来源判定函数（`evaluateAccess`）。严格按顺序判定：未知 → 存在代理头（忽略大小写，含 `Forwarded`、`X-Forwarded-*`、`X-Real-IP`、`Via` 与专用标记）→ 本机回环（`127.0.0.0/8`、`::1`）或 RFC1918 / IPv6 ULA 私有网段（免登录全权限）→ 其他来源（必须认证）；提供 `Host` 与 `Origin` 同源校验。
+- `server/security/auth.js`：访问密码 `scrypt` 慢哈希与并发限制、会话/脚本 Token SHA-256 摘要校验、上游与 MCP 密钥 AES-256-GCM 加密/解密。
+- `server/security/rateLimit.js`：登录与脚本 Token 独立限流器（按客户端 IP + 全局连续失败递增冷却）。
+- `server/services/urlHelper.js`：上游地址规范化（缺省补 `http://`，绝不自动追加 `/v1`，拒绝 userinfo/query/hash）与远程 MCP 端点校验。
+- `server/services/imageHelper.js`：纯 JS 校验 PNG/JPEG/GIF/WebP 魔数与宽高（≤10 MB、≤2500 万像素）以及 UTF-8 文本有效性（≤1 MB、禁止 NUL 字节）。
+- `server/services/usage.js`：回复 Token 用量按上游请求唯一标识去重汇总，口径为净输入（扣除缓存）、净输出（扣除思考）、缓存、思考；缺失或异常项及其依赖差值返回 `null`。
+- `server/services/files.js`：独立会话工作目录 `data/workspaces/<conversationId>/{uploads,outputs,tools}/`、草稿暂存 `data/drafts/`、真实路径与符号链接边界防护、归档、按会话/来源/关键词/游标分页查询与目录清理。
+- `server/services/upstream.js`：OpenAI Responses API 适配器（`GET /models`、`POST /responses` 流式 SSE 与 JSON 解析、终态 `usage` 提取、错误脱敏、中止与超时）。
+- `server/services/mcp.js`：MCP 客户端管理，支持本机 `stdio` 受管子进程（`shell: false`、最小隔离环境变量）与远程 Streamable HTTP（JSON/SSE 双支持），使用 Ajv 校验工具输入 schema 并限制结果大小。
+- `server/services/chat.js`：网页与 Siri 共用的会话调度器。维护同会话串行锁、双入口独立绑定、结构化 `response_items` 回放、工具唯一名称映射与授权重检、SQLite 条件更新一次性消费确认、Siri 辅助模型严格三分类意图判断、删除助手原子化置只读与失效待确认。
+- `server/ws.js`：同端口 `/ws` 实时通道，升级前独立执行 Host/Origin 校验与来源/Cookie 认证；处理 `chat.send`、`chat.regenerate`、`chat.stop`、`tool.confirm`、`chat.resume` 并支持按会话撤销连接。
+- `server/routes/middleware.js`：请求上下文挂载、网页认证拦截、CSRF 与自定义头校验、脚本 Token 认证（响应始终为 UTF-8 纯文本且拒绝浏览器跨站）。
+- `server/routes/auth.js`：`/api/auth/*`（状态、登录、退出、首次设密/改密、脚本 Token 读取 `GET /token` / 创建轮换 `POST /token` / 撤销 `DELETE /token`（同时保存摘要供校验及 AES-256-GCM 密文供配置页直接查看）、脱敏审计日志）。
+- `server/routes/settings.js`：`/api/settings/*`（配置引导、上游与模型 CRUD、拉取模型、助手 CRUD 含默认思考深度、入口绑定与辅助模型、MCP CRUD/启停/测试/发现、单个工具启停 `POST /mcp/:id/tools/:toolId/toggle`、批量工具启停 `PUT /mcp/:id/tools/enabled`、未保存草稿测试与探测 `POST /mcp/test-draft` 与 `POST /mcp/discover-draft`，以及受保护且禁缓存的按需密钥回显 `GET /providers/:id/secret` 与 `GET /mcp/:id/secret`）。
+- `server/routes/chats.js`：`/api/chats/*`（列表/跨来源搜索、详情、重命名、切模型、`PUT /:id/reasoning` 切换思考深度、删除并清理工作目录）。
+- `server/routes/files.js`：`/api/files/*`（草稿上传/预览/删除、资料空间与单会话查询、受控读取/下载且禁止缓存）。
+- `server/routes/shortcut.js`：`POST /api/shortcut/chat`（Siri / 快捷指令纯文本对话接口）。
+
+### 前端 (`web/`)
+
+- `web/index.html`、`web/public/manifest.json`、`web/public/sw.js`、`web/public/icon.svg`：应用入口与 PWA 资源。`sw.js` 仅缓存静态应用外壳，严禁缓存 `/api/`、`/ws`、对话和文件。
+- `web/src/main.js`、`web/src/style.css`：Vue 3 启动入口与主题样式（默认深色石墨灰 + 薄荷青，浅色冷灰 + 深青）。
+- `web/src/lib/`：`icons.js`（24px 线性 SVG 路径与助手图标）、`markdown.js`（先转义 HTML 的安全 Markdown 与简单 CSV 解析）、`format.js`（大小/时间/用量/地址预览）、`api.js`（携带 CSRF 与请求标识的 HTTP 封装）、`ws.js`（自动重连 WebSocket 客户端）、`store.js`（响应式状态管理与事件分发）。
+- `web/src/components/`：`App.vue` 主壳、`Sidebar.vue` 历史栏、`ChatView.vue` 对话与输入框/思考深度/Token 用量与 AI 处理耗时/工具确认/语音、`FileWorkspace.vue` 全页资料空间与对话文件、`SettingsModal.vue` 五组设置（密钥、凭据及非登录密码均用 `type="text"` + CSS 遮罩并带眼睛图标查看与清空保存即删除；MCP 列表与助手授权中的 MCP 服务均默认折叠点击展开，工具启用/禁用使用复选框、按工具名快速过滤、按过滤范围全选、展示描述、添加时可测试与探测工具，助手授权列表不显示已禁用工具）、`LoginView.vue` 登录页、`SearchModal.vue` 跨来源搜索、`PopMenu.vue` 弹出菜单、`Icon.vue`、`AgentFace.vue`。
+
+### 测试 (`tests/`)
+
+- `tests/access-auth.test.js`：来源判定、代理头兜底、Origin 校验、密码慢哈希、密钥加密、登录与 Token 独立限流。
+- `tests/url-usage-files.test.js`：上游路径规则、Token 用量口径、图片魔数与 UTF-8 校验、工作目录隔离与同名附件不覆盖。
+- `tests/chat-mcp-siri.test.js`：模拟上游 Responses API 与 MCP HTTP 服务的端到端测试（鉴权隔离、双入口绑定、删除只读、Siri 纯文本确认流程、请求去重）。
 
 ## 跨模块约束
 
-- Node.js + Express 与 WebSocket 共用端口和来源判定。内网直连完全信任；回环、带代理标记或非内网来源必须认证。网页登录只用访问密码，脚本使用独立 Token。
-- Vue 3 + Vite 提供网页与 PWA，SQLite 持久保存网页和脚本会话。上游仅用 Responses API 对话，保留自定义地址前缀，不擅自添加 `/v1`。
-- 网页和 Siri 共用助手列表，分别保存网页默认助手与 Siri 助手，互不回退。Siri 首轮绑定所选助手及其默认模型，按快捷指令生成的会话 ID 续聊，响应为纯文本。
-- 第 4.2 节规定助手添加、修改、删除及入口绑定。每个会话绑定一个助手，助手分别设置网页和脚本工具策略。删除时自动解除对应绑定，保留只读历史并使待确认操作失效。
-- 第 7.1 节规定简洁、科学、现代化的界面规范，优先保证内容可读、操作状态明确及桌面与移动端交互一致。
-- Siri 手动确认由辅助模型判断自然语言意图，只能授权当前待确认的原始操作；不明确、失效或判断失败时不执行。
+- Node.js + Express 与 WebSocket 共用端口与来源判定；本机回环与私有内网直连免登录（全权限），带代理头或非私有网段来源必须认证；网页登录 Cookie 与脚本 Token 不可互换。
+- 上游仅用 OpenAI Responses API 对话，保留自定义地址前缀，绝不自动补 `/v1`。
+- 网页默认助手与 Siri 助手独立保存、互不回退；删除助手时同一事务解除绑定、关联会话置只读、待确认调用失效。
+- Siri 手动确认仅由无工具的辅助模型判断自然语言意图，辅助模型用量不计入主回复；不明确、失效或故障时不执行。
+- 所有私有数据与工作目录均位于非公开的 `data/` 下，严禁直接作为静态目录暴露；接口与文件读取响应设置 `Cache-Control: no-store, private`。

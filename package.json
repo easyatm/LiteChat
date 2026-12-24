@@ -1,0 +1,29 @@
+{
+  "name": "litechat",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "个人自用的单账号 AI 对话应用（网页 / PWA + Siri 快捷指令）",
+  "scripts": {
+    "dev:server": "node --no-warnings=ExperimentalWarning --watch server/index.js",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "node --no-warnings=ExperimentalWarning server/index.js",
+    "test": "node --no-warnings=ExperimentalWarning --test tests/*.test.js"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1",
+    "cookie-parser": "^1.4.7",
+    "express": "^5.1.0",
+    "multer": "^2.0.1",
+    "vue": "^3.5.13",
+    "ws": "^8.18.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.3",
+    "vite": "^6.2.0"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}
