@@ -1,6 +1,7 @@
 import { WebSocketServer } from 'ws';
 import { config } from './config.js';
 import { getDb, writeAuditLog } from './db.js';
+import { logger } from './logger.js';
 import { evaluateAccess, isHostAllowed, isOriginAllowed } from './security/access.js';
 import { hashToken } from './security/auth.js';
 import {
@@ -123,6 +124,7 @@ export function attachWebSocketServer(httpServer) {
         result: 'denied',
         detail: 'host_or_origin_invalid',
       });
+      logger.warn('WS', '握手拒绝（Host 或 Origin 不合法）', { ip: accessInfo.clientIp });
       socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       socket.destroy();
       return;
@@ -137,6 +139,7 @@ export function attachWebSocketServer(httpServer) {
         result: 'denied',
         detail: accessInfo.reason,
       });
+      logger.warn('WS', '握手未认证', { ip: accessInfo.clientIp, reason: accessInfo.reason });
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();
       return;
@@ -155,6 +158,11 @@ export function attachWebSocketServer(httpServer) {
       alive: true,
     };
     clients.add(client);
+    logger.info('WS', '连接已建立', {
+      ip: accessInfo.clientIp,
+      lan: auth.trustedLan ? 'yes' : 'no',
+      online: clients.size,
+    });
 
     ws.on('pong', () => {
       client.alive = true;
@@ -245,6 +253,7 @@ export function attachWebSocketServer(httpServer) {
           sendJson(ws, 'chat.error', { error: `未知的事件类型：${String(event || '')}` });
         }
       } catch (err) {
+        logger.warn('WS', '处理事件失败', { event, convId: data.conversationId || '', err: err?.message });
         sendJson(ws, 'chat.error', {
           conversationId: data.conversationId || '',
           error: err?.message || '操作失败',
@@ -252,11 +261,17 @@ export function attachWebSocketServer(httpServer) {
       }
     });
 
-    ws.on('close', () => {
+    ws.on('close', (code) => {
       clients.delete(client);
+      logger.info('WS', '连接已关闭', {
+        ip: accessInfo.clientIp,
+        code,
+        online: clients.size,
+      });
     });
-    ws.on('error', () => {
+    ws.on('error', (err) => {
       clients.delete(client);
+      logger.warn('WS', '连接异常', { ip: accessInfo.clientIp, err: err?.message });
     });
   });
 

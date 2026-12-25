@@ -4,6 +4,7 @@ import AgentFace from './AgentFace.vue';
 import Icon from './Icon.vue';
 import { apiRequest } from '../lib/api.js';
 import {
+  copyToClipboard,
   formatTime,
   policyLabels,
   previewMcpEndpoint,
@@ -178,12 +179,50 @@ async function fetchModelsFromUpstream() {
       url: res.modelsUrl,
       list: candidates,
       selected: [],
+      filter: '',
     };
   } catch (err) {
     showToast(err.message || '拉取模型失败，现有配置已保留');
   } finally {
     ed.fetching = false;
   }
+}
+
+function getFilteredImportModels() {
+  const imp = importModal.value;
+  if (!imp) return [];
+  const q = String(imp.filter || '').trim().toLowerCase();
+  if (!q) return imp.list;
+  return imp.list.filter((id) => String(id).toLowerCase().includes(q));
+}
+
+function isImportAllSelected() {
+  const visible = getFilteredImportModels();
+  if (!visible.length || !importModal.value) return false;
+  const set = new Set(importModal.value.selected);
+  return visible.every((id) => set.has(id));
+}
+
+function isImportSomeSelected() {
+  const visible = getFilteredImportModels();
+  if (!visible.length || !importModal.value) return false;
+  const set = new Set(importModal.value.selected);
+  const cnt = visible.filter((id) => set.has(id)).length;
+  return cnt > 0 && cnt < visible.length;
+}
+
+function toggleAllImportModels() {
+  const visible = getFilteredImportModels();
+  const imp = importModal.value;
+  if (!visible.length || !imp) return;
+  const set = new Set(imp.selected);
+  const allChecked = visible.every((id) => set.has(id));
+  if (allChecked) {
+    for (const id of visible) set.delete(id);
+  } else {
+    for (const id of visible) set.add(id);
+  }
+  imp.selected = [...set];
 }
 
 function confirmImportModels() {
@@ -785,12 +824,83 @@ const scriptTokenValue = ref('');
 const scriptTokenLoading = ref(false);
 const showScriptToken = ref(true);
 const passwordModal = ref(null);
+const shortcutSessionId = ref('');
+const shortcutRequestId = ref('');
 
-const shortcutExampleJson = JSON.stringify(
-  { session_id: '本次启动的 UUID', request_id: '本轮口述的 UUID', text: '听写文本' },
-  null,
-  2,
+function genExampleUuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
+function openShortcutGuide() {
+  shortcutSessionId.value = genExampleUuid();
+  shortcutRequestId.value = genExampleUuid();
+  shortcutGuideOpen.value = true;
+  loadScriptToken();
+}
+
+function refreshShortcutIds() {
+  shortcutSessionId.value = genExampleUuid();
+  shortcutRequestId.value = genExampleUuid();
+}
+
+const shortcutEndpointUrl = computed(() => `${window.location.origin}/api/shortcut/chat`);
+const shortcutIsHttps = computed(() => window.location.protocol === 'https:');
+const effectiveTokenPlaceholder = computed(() => scriptTokenValue.value || '<请先在访问安全生成脚本Token>');
+
+const shortcutExampleJson = computed(() =>
+  JSON.stringify(
+    {
+      session_id: shortcutSessionId.value || '本次启动的 UUID',
+      request_id: shortcutRequestId.value || '本轮口述的 UUID',
+      text: '你好，请简短介绍一下你自己',
+    },
+    null,
+    2,
+  ),
 );
+
+const shortcutPsExample = computed(() => {
+  const token = effectiveTokenPlaceholder.value;
+  const url = shortcutEndpointUrl.value;
+  const lines = [];
+  if (shortcutIsHttps.value) {
+    lines.push('# 若使用自签名 HTTPS 证书，可保留下一行；已信任证书可删除');
+    lines.push('[System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }');
+  }
+  lines.push(`$url = "${url}"`);
+  lines.push('$headers = @{');
+  lines.push('  "Content-Type"  = "application/json; charset=utf-8"');
+  lines.push(`  "Authorization" = "Bearer ${token}"`);
+  lines.push('}');
+  lines.push('$body = @{');
+  lines.push(`  session_id = "${shortcutSessionId.value || 'run-001'}"`);
+  lines.push(`  request_id = "${shortcutRequestId.value || 'turn-001'}"`);
+  lines.push('  text       = "你好，请简短介绍一下你自己"');
+  lines.push('} | ConvertTo-Json -Compress');
+  lines.push('$bytes = [System.Text.Encoding]::UTF8.GetBytes($body)');
+  lines.push('Invoke-RestMethod -Uri $url -Method Post -Headers $headers -Body $bytes');
+  return lines.join('\n');
+});
+
+const shortcutBashExample = computed(() => {
+  const token = effectiveTokenPlaceholder.value;
+  const url = shortcutEndpointUrl.value;
+  const compactJson = JSON.stringify({
+    session_id: shortcutSessionId.value || 'run-001',
+    request_id: shortcutRequestId.value || 'turn-001',
+    text: '你好，请简短介绍一下你自己',
+  });
+  const insecureFlag = shortcutIsHttps.value ? '-k ' : '';
+  return [
+    `curl ${insecureFlag}-sS -X POST "${url}" \\`,
+    '  -H "Content-Type: application/json" \\',
+    `  -H "Authorization: Bearer ${token}" \\`,
+    `  -d '${compactJson}'`,
+  ].join('\n');
+});
 
 async function loadScriptToken() {
   scriptTokenLoading.value = true;
@@ -905,12 +1015,8 @@ async function savePassword() {
 }
 
 async function copyValue(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    showToast('已复制到剪贴板');
-  } catch {
-    showToast('复制失败，请手动复制');
-  }
+  const ok = await copyToClipboard(text);
+  showToast(ok ? '已复制到剪贴板' : '复制失败，请手动复制');
 }
 
 // 暴露给父组件直接打开助手编辑弹窗
@@ -1039,7 +1145,7 @@ defineExpose({ openAgentEditor });
                   <b>快捷指令对话</b>
                   <small>每次启动创建新会话，独立于网页默认助手。</small>
                 </div>
-                <button class="btn" @click="shortcutGuideOpen = true">配置指南</button>
+                <button class="btn" @click="openShortcutGuide">配置指南</button>
               </div>
 
               <div class="field">
@@ -1448,16 +1554,52 @@ defineExpose({ openAgentEditor });
       </div>
       <div class="body stack">
         <p class="info">{{ importModal.url }}</p>
-        <div>
-          <label v-for="id in importModal.list" :key="id" class="tick">
-            <input v-model="importModal.selected" type="checkbox" :value="id" />{{ id }}
+        <div class="mcp-filter-bar">
+          <input
+            v-model="importModal.filter"
+            type="search"
+            class="input grow mcp-filter-input"
+            autocomplete="off"
+            placeholder="过滤模型 ID…"
+            aria-label="过滤模型 ID"
+          />
+          <small>显示 {{ getFilteredImportModels().length }} / {{ importModal.list.length }}</small>
+        </div>
+        <div class="mcp-tool-list">
+          <div class="between mcp-tool-head">
+            <label class="tick">
+              <input
+                type="checkbox"
+                :disabled="!getFilteredImportModels().length"
+                :checked="isImportAllSelected()"
+                :indeterminate.prop="isImportSomeSelected()"
+                @change="toggleAllImportModels"
+              />
+              <b>
+                {{
+                  getFilteredImportModels().length === importModal.list.length
+                    ? '全选模型'
+                    : `全选当前筛选（${getFilteredImportModels().length}）`
+                }}
+              </b>
+            </label>
+            <small>已选 {{ importModal.selected.length }}</small>
+          </div>
+          <div v-if="!getFilteredImportModels().length" class="empty small" style="padding:18px 0">
+            没有匹配的模型
+          </div>
+          <label v-for="id in getFilteredImportModels()" :key="id" class="tick tool-tick">
+            <input v-model="importModal.selected" type="checkbox" :value="id" />
+            <span>{{ id }}</span>
           </label>
         </div>
-        <small>导入后请手动勾选已验证的图片与工具能力。</small>
+        <small>导入后请手动勾选已验证的图片、工具与思考能力。</small>
       </div>
       <div class="dfoot">
         <button class="btn" @click="importModal = null">取消</button>
-        <button class="primary" @click="confirmImportModels">导入所选</button>
+        <button class="primary" @click="confirmImportModels">
+          导入所选{{ importModal.selected.length ? `（${importModal.selected.length}）` : '' }}
+        </button>
       </div>
     </div>
   </div>
@@ -1784,18 +1926,49 @@ defineExpose({ openAgentEditor });
       <div class="body stack">
         <ol class="guide">
           <li>生成 UUID，保存为本次会话的 <b>session_id</b>。</li>
-          <li>循环听写。用户结束则退出，否则生成新的 <b>request_id</b>，网络重试时复用。</li>
+          <li>循环听写。用户结束则退出，否则发送本轮文本（<b>request_id</b> 为可选，建议网络重试时复用同一值以防重复执行）。</li>
           <li>用「获取 URL 内容」向服务地址发送 POST 请求，请求体类型为 JSON。</li>
           <li>朗读返回的 UTF-8 纯文本，继续听写。遇到确认询问时，使用同一会话自然回答。</li>
         </ol>
         <div class="codeBox">
           <div class="between">
-            <span>POST</span>
-            <button @click="copyValue('/api/shortcut/chat')"><Icon name="copy" :size="16" />复制路径</button>
+            <span>POST 接口地址</span>
+            <button @click="copyValue(shortcutEndpointUrl)"><Icon name="copy" :size="16" />复制地址</button>
           </div>
-          <pre>/api/shortcut/chat</pre>
+          <pre>{{ shortcutEndpointUrl }}</pre>
         </div>
-        <p class="info">非内网直连时，添加请求头 <code>Authorization: Bearer &lt;脚本 Token&gt;</code>。切勿把 Token 放入 URL。</p>
+        <div v-if="!scriptTokenValue && !scriptTokenLoading" class="notice warn between wrap">
+          <span>尚未生成可显示的脚本 Token（内网直连可省略 Authorization 请求头）。</span>
+          <button
+            type="button"
+            class="link"
+            @click="shortcutGuideOpen = false; state.settingsTab = 'security'"
+          >
+            前往访问安全
+          </button>
+        </div>
+        <div class="between wrap">
+          <b>命令行真实对话示例</b>
+          <button type="button" class="link" @click="refreshShortcutIds">重新生成示例 ID</button>
+        </div>
+        <div class="codeBox">
+          <div class="between">
+            <span>Windows PowerShell</span>
+            <button @click="copyValue(shortcutPsExample)"><Icon name="copy" :size="16" />复制命令</button>
+          </div>
+          <pre>{{ shortcutPsExample }}</pre>
+        </div>
+        <div class="codeBox">
+          <div class="between">
+            <span>Linux Bash (curl)</span>
+            <button @click="copyValue(shortcutBashExample)"><Icon name="copy" :size="16" />复制命令</button>
+          </div>
+          <pre>{{ shortcutBashExample }}</pre>
+        </div>
+        <p class="info">
+          非内网直连时，使用请求头 <code>Authorization: Bearer &lt;脚本 Token&gt;</code>。切勿把 Token 放入 URL。
+          <template v-if="shortcutIsHttps">正式环境信任 HTTPS 证书后，Bash 命令可去掉 <code>-k</code>、PowerShell 可删去证书回调行。</template>
+        </p>
         <div class="codeBox">
           <div class="between">
             <span>请求正文</span>

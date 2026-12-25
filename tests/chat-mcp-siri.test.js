@@ -533,6 +533,15 @@ test('端到端：鉴权隔离、双入口助手绑定、删除只读、Siri 纯
     assert.equal(typeof assistantWithDur.durationMs, 'number');
     assert.ok(assistantWithDur.durationMs >= 0);
 
+    // 省略 request_id 也应正常对话并返回 200 纯文本
+    const siriNoReqId = await fetch(`${base}/api/shortcut/chat`, {
+      method: 'POST',
+      headers: { ...proxyHeaders, 'Content-Type': 'application/json', Authorization: `Bearer ${activeScriptToken}` },
+      body: JSON.stringify({ session_id: 'siri-no-req-id', text: '你好' }),
+    });
+    assert.equal(siriNoReqId.status, 200);
+    assert.ok((await siriNoReqId.text()).length > 0);
+
     // 校验 /v1/responses 路径绝未重复 /v1
     assert.ok(mock.getHitPaths().every((p) => !p.includes('/v1/v1')));
 

@@ -5,6 +5,7 @@ import Icon from './Icon.vue';
 import PopMenu from './PopMenu.vue';
 import { apiRequest } from '../lib/api.js';
 import {
+  copyToClipboard,
   formatDuration,
   formatFileSize,
   formatTokenCount,
@@ -204,12 +205,8 @@ function resizeTextarea() {
 watch(() => state.draftText, () => nextTick(resizeTextarea));
 
 async function copyText(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    showToast('已复制到剪贴板');
-  } catch {
-    showToast('复制失败，请手动选中文本');
-  }
+  const ok = await copyToClipboard(text);
+  showToast(ok ? '已复制到剪贴板' : '复制失败，请手动选中文本');
 }
 
 function openSidebar() {
@@ -671,14 +668,28 @@ onBeforeUnmount(() => {
                 v-if="shouldRenderUsageBar(msg, idx)"
                 class="usage"
                 aria-label="对应回复的 Token 用量"
-                title="本次回复 · 输入已扣除缓存，输出已扣除思考；— 表示未上报"
+                title="输入（未命中缓存） / 输出（不含思考） / 缓存 / 思考；— 表示未上报"
               >
-                <span>Token</span>
-                <span>输入 <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.inputTokens) }}</b></span>
-                <span>输出 <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.outputTokens) }}</b></span>
-                <span>缓存 <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.cachedTokens) }}</b></span>
-                <span>思考 <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.reasoningTokens) }}</b></span>
-                <span>耗时 <b>{{ formatDuration(getMessageDurationMs(msg, idx)) }}</b></span>
+                <span title="输入（已扣除缓存）" aria-label="输入">
+                  <Icon name="up" :size="13" />
+                  <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.inputTokens) }}</b>
+                </span>
+                <span title="输出（已扣除思考）" aria-label="输出">
+                  <Icon name="down" :size="13" />
+                  <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.outputTokens) }}</b>
+                </span>
+                <span title="缓存命中" aria-label="缓存">
+                  <Icon name="zap" :size="13" />
+                  <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.cachedTokens) }}</b>
+                </span>
+                <span title="思考推理" aria-label="思考">
+                  <Icon name="bulb" :size="13" />
+                  <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.reasoningTokens) }}</b>
+                </span>
+                <span title="AI 处理耗时" aria-label="耗时">
+                  <Icon name="clock" :size="13" />
+                  <b>{{ formatDuration(getMessageDurationMs(msg, idx)) }}</b>
+                </span>
               </div>
             </template>
 
@@ -792,14 +803,28 @@ onBeforeUnmount(() => {
                     v-if="shouldRenderUsageBar(msg, idx)"
                     class="usage"
                     aria-label="本次回复的 Token 用量"
-                    title="本次回复 · 输入已扣除缓存，输出已扣除思考；— 表示未上报"
+                    title="输入（未命中缓存） / 输出（不含思考） / 缓存 / 思考；— 表示未上报"
                   >
-                    <span>Token</span>
-                    <span>输入 <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.inputTokens) }}</b></span>
-                    <span>输出 <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.outputTokens) }}</b></span>
-                    <span>缓存 <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.cachedTokens) }}</b></span>
-                    <span>思考 <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.reasoningTokens) }}</b></span>
-                    <span>耗时 <b>{{ formatDuration(getMessageDurationMs(msg, idx)) }}</b></span>
+                    <span title="输入（已扣除缓存）" aria-label="输入">
+                      <Icon name="up" :size="13" />
+                      <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.inputTokens) }}</b>
+                    </span>
+                    <span title="输出（已扣除思考）" aria-label="输出">
+                      <Icon name="down" :size="13" />
+                      <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.outputTokens) }}</b>
+                    </span>
+                    <span title="缓存命中" aria-label="缓存">
+                      <Icon name="zap" :size="13" />
+                      <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.cachedTokens) }}</b>
+                    </span>
+                    <span title="思考推理" aria-label="思考">
+                      <Icon name="bulb" :size="13" />
+                      <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.reasoningTokens) }}</b>
+                    </span>
+                    <span title="AI 处理耗时" aria-label="耗时">
+                      <Icon name="clock" :size="13" />
+                      <b>{{ formatDuration(getMessageDurationMs(msg, idx)) }}</b>
+                    </span>
                   </div>
                 </div>
               </div>

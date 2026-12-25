@@ -1,4 +1,5 @@
 import { config } from '../config.js';
+import { logger } from '../logger.js';
 import { decryptSecret } from '../security/auth.js';
 import { buildUpstreamUrls } from './urlHelper.js';
 
@@ -237,6 +238,15 @@ export async function callResponsesApi({
   const fcArgsMap = new Map(); // call_id or item_id -> accumulated arguments
   const functionCalls = [];
 
+  const startAt = Date.now();
+  logger.info('UPSTREAM', '发起 Responses 请求', {
+    url: urls.responsesUrl,
+    model: modelId,
+    stream,
+    tools: tools.length,
+    reasoning: cleanEffort || 'default',
+  });
+
   try {
     const res = await fetch(urls.responsesUrl, {
       method: 'POST',
@@ -250,6 +260,12 @@ export async function callResponsesApi({
       const errText = await res.text().catch(() => '');
       const e = new Error(sanitizeUpstreamError(res.status, errText));
       e.httpStatus = res.status;
+      logger.warn('UPSTREAM', 'Responses 请求返回错误', {
+        model: modelId,
+        status: res.status,
+        ms: Date.now() - startAt,
+        err: e.message,
+      });
       throw e;
     }
 
@@ -367,6 +383,14 @@ export async function callResponsesApi({
       text = textFromItems;
     }
 
+    logger.info('UPSTREAM', 'Responses 请求完成', {
+      model: modelId,
+      status: finalStatus,
+      ms: Date.now() - startAt,
+      calls: functionCalls.length,
+      textLen: text.length,
+    });
+
     return {
       responseId,
       outputItems,
@@ -379,6 +403,7 @@ export async function callResponsesApi({
   } catch (err) {
     if (err?.name === 'AbortError') {
       if (timedOut) {
+        logger.warn('UPSTREAM', 'Responses 请求超时', { model: modelId, ms: Date.now() - startAt });
         const e = new Error('上游服务响应超时');
         e.code = 'TIMEOUT';
         e.partialText = text;
@@ -386,12 +411,20 @@ export async function callResponsesApi({
         e.responseId = responseId;
         throw e;
       }
+      logger.info('UPSTREAM', 'Responses 请求已停止', { model: modelId, ms: Date.now() - startAt });
       const e = new Error('已停止生成');
       e.code = 'ABORTED';
       e.partialText = text;
       e.usage = usage;
       e.responseId = responseId;
       throw e;
+    }
+    if (!err?.httpStatus) {
+      logger.error('UPSTREAM', 'Responses 请求异常', {
+        model: modelId,
+        ms: Date.now() - startAt,
+        err: err?.message,
+      });
     }
     err.partialText = text;
     err.usage = usage;

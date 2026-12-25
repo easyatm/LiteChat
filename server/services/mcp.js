@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import Ajv from 'ajv';
 import { config } from '../config.js';
+import { logger } from '../logger.js';
 import { decryptSecret } from '../security/auth.js';
 import { normalizeMcpEndpoint } from './urlHelper.js';
 
@@ -71,6 +72,7 @@ class StdioMcpClient {
     const env = buildIsolatedEnv(extraEnv);
 
     // 严格以独立参数启动子进程，绝不开启 shell: true
+    logger.info('MCP', '启动 stdio 子进程', { service: this.service.name || this.service.id, cmd: this.service.cmd });
     this.proc = spawn(this.service.cmd, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: false,
@@ -83,12 +85,21 @@ class StdioMcpClient {
     this.proc.stderr.on('data', () => {
       // 忽略或未来记录脱敏摘要，不将 stderr 直接返回前端
     });
-    this.proc.on('exit', () => {
+    this.proc.on('exit', (code, signal) => {
+      logger.info('MCP', 'stdio 子进程已退出', {
+        service: this.service.name || this.service.id,
+        code,
+        signal,
+      });
       this.failAllPending(new Error('MCP 子进程已退出'));
       this.proc = null;
       this.initialized = false;
     });
     this.proc.on('error', (err) => {
+      logger.error('MCP', 'stdio 子进程错误', {
+        service: this.service.name || this.service.id,
+        err: err.message,
+      });
       this.failAllPending(new Error(`无法启动 MCP 子进程：${err.message}`));
       this.proc = null;
       this.initialized = false;
@@ -476,28 +487,40 @@ class McpManager {
    * 执行单个已授权的 MCP 工具，并限制结果大小
    */
   async executeTool(service, toolName, args, signal) {
+    const startAt = Date.now();
+    logger.info('MCP', '调用工具', { service: service.name || service.id, tool: toolName, kind: service.kind });
     let res;
-    if (service.kind === 'stdio') {
-      const client = this.getStdioClient(service);
-      res = await client.callTool(toolName, args, signal);
-    } else {
-      const init = await httpMcpRpc(
-        service,
-        'initialize',
-        {
-          protocolVersion: '2025-03-26',
-          capabilities: {},
-          clientInfo: { name: 'LiteChat', version: '1.0.0' },
-        },
-        { timeoutMs: config.mcpConnectTimeoutMs, signal },
-      );
-      const called = await httpMcpRpc(
-        service,
-        'tools/call',
-        { name: toolName, arguments: args },
-        { timeoutMs: config.mcpToolTimeoutMs, signal, sessionId: init.sessionId },
-      );
-      res = called.result;
+    try {
+      if (service.kind === 'stdio') {
+        const client = this.getStdioClient(service);
+        res = await client.callTool(toolName, args, signal);
+      } else {
+        const init = await httpMcpRpc(
+          service,
+          'initialize',
+          {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'LiteChat', version: '1.0.0' },
+          },
+          { timeoutMs: config.mcpConnectTimeoutMs, signal },
+        );
+        const called = await httpMcpRpc(
+          service,
+          'tools/call',
+          { name: toolName, arguments: args },
+          { timeoutMs: config.mcpToolTimeoutMs, signal, sessionId: init.sessionId },
+        );
+        res = called.result;
+      }
+    } catch (err) {
+      logger.warn('MCP', '工具调用失败', {
+        service: service.name || service.id,
+        tool: toolName,
+        ms: Date.now() - startAt,
+        err: err?.message,
+      });
+      throw err;
     }
 
     // 提取可序列化纯文本内容（并严格限制最大字节数）
@@ -519,6 +542,14 @@ class McpManager {
     if (Buffer.byteLength(text, 'utf8') > maxBytes) {
       text = `${Buffer.from(text, 'utf8').subarray(0, maxBytes).toString('utf8')}\n…（结果已截断，超过上限）`;
     }
+
+    logger.info('MCP', '工具调用完成', {
+      service: service.name || service.id,
+      tool: toolName,
+      ms: Date.now() - startAt,
+      isError: Boolean(res?.isError),
+      bytes: Buffer.byteLength(text, 'utf8'),
+    });
 
     return {
       isError: Boolean(res?.isError),

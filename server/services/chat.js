@@ -1551,14 +1551,16 @@ async function classifySiriConfirmation({ promptText, summary, userAnswer }) {
  * Siri / 快捷指令统一处理入口（含去重、助手绑定隔离、待确认自然语言判定）
  * 返回：{ httpStatus: number, text: string }
  */
-export async function handleShortcutChat({ externalSessionId, requestId, text }) {
+export async function handleShortcutChat({ externalSessionId, requestId = '', text }) {
   const db = getDb();
   const cleanSessionId = String(externalSessionId || '').trim();
-  const cleanReqId = String(requestId || '').trim();
+  const rawReqId = String(requestId || '').trim();
+  const hasExplicitReqId = Boolean(rawReqId);
+  const cleanReqId = hasExplicitReqId ? rawReqId : genId('sreq');
   const cleanText = String(text || '').trim();
 
-  if (!cleanSessionId || !cleanReqId || !cleanText) {
-    return { httpStatus: 400, text: '请求缺少必要的会话标识、请求标识或文本内容。' };
+  if (!cleanSessionId || !cleanText) {
+    return { httpStatus: 400, text: '请求缺少必要的会话标识或文本内容。' };
   }
   if (cleanText.length > config.maxTextInputChars) {
     return { httpStatus: 400, text: '输入文本过长，请缩短后再试。' };
@@ -1571,19 +1573,21 @@ export async function handleShortcutChat({ externalSessionId, requestId, text })
     .prepare('SELECT * FROM conversations WHERE external_session_id = ? AND deleted_at IS NULL')
     .get(cleanSessionId);
 
-  // 若是已有会话，先执行请求去重（先去重，再判断是否为确认回答）
+  // 若是已有会话且调用方显式传入了 request_id，先执行请求去重（先去重，再判断是否为确认回答）
   if (conv) {
-    const existingReq = db
-      .prepare('SELECT * FROM shortcut_requests WHERE conversation_id = ? AND request_id = ?')
-      .get(conv.id, cleanReqId);
-    if (existingReq) {
-      if (existingReq.payload_hash !== payloadHash) {
-        return { httpStatus: 409, text: '相同请求标识对应了不同的内容，请重新生成请求标识。' };
+    if (hasExplicitReqId) {
+      const existingReq = db
+        .prepare('SELECT * FROM shortcut_requests WHERE conversation_id = ? AND request_id = ?')
+        .get(conv.id, cleanReqId);
+      if (existingReq) {
+        if (existingReq.payload_hash !== payloadHash) {
+          return { httpStatus: 409, text: '相同请求标识对应了不同的内容，请重新生成请求标识。' };
+        }
+        if (existingReq.status === 'processing') {
+          return { httpStatus: 409, text: '上一条请求仍在处理中，请稍后重试。' };
+        }
+        return { httpStatus: existingReq.http_status, text: existingReq.response_text };
       }
-      if (existingReq.status === 'processing') {
-        return { httpStatus: 409, text: '上一条请求仍在处理中，请稍后重试。' };
-      }
-      return { httpStatus: existingReq.http_status, text: existingReq.response_text };
     }
     // 禁止用网页会话 ID 伪装
     if (conv.source !== 'siri') {

@@ -749,13 +749,14 @@ pre {
   white-space: normal;
 }
 .usage span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   white-space: nowrap;
 }
 .usage b {
   color: var(--muted);
-}
-.usage span:first-child {
-  color: var(--rust);
+  font-weight: 500;
 }
 .msgActions .usage {
   margin-left: 12px;

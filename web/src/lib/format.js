@@ -63,6 +63,9 @@ export const reasoningEffortLabels = Object.fromEntries(
 
 export function formatTokenCount(val) {
   if (typeof val === 'number' && Number.isInteger(val) && val >= 0) {
+    if (val >= 1000) {
+      return `${(val / 1000).toFixed(2)}k`;
+    }
     return val.toLocaleString();
   }
   return '—';
@@ -89,6 +92,49 @@ export function formatTime(ts) {
   const d = new Date(ts);
   const pad = (n) => String(n).padStart(2, '0');
   return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/**
+ * 兼容 HTTPS 与内网 HTTP 的可靠剪贴板复制
+ * 优先使用 Clipboard API，失败或非安全上下文自动降级为 textarea + execCommand('copy')
+ */
+export async function copyToClipboard(text) {
+  const value = String(text ?? '');
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function' && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      // 降级到 execCommand
+    }
+  }
+
+  let textarea = null;
+  try {
+    const prevActive = document.activeElement;
+    textarea = document.createElement('textarea');
+    textarea.value = value;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.left = '-9999px';
+    textarea.style.opacity = '0';
+    textarea.style.pointerEvents = 'none';
+    document.body.appendChild(textarea);
+
+    textarea.focus({ preventScroll: true });
+    textarea.select();
+    textarea.setSelectionRange(0, value.length);
+    const ok = document.execCommand('copy');
+    if (prevActive && typeof prevActive.focus === 'function') {
+      prevActive.focus({ preventScroll: true });
+    }
+    return ok;
+  } catch {
+    return false;
+  } finally {
+    textarea?.remove();
+  }
 }
 
 /**

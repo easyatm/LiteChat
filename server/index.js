@@ -6,6 +6,7 @@ import cookieParser from 'cookie-parser';
 import express from 'express';
 import { config } from './config.js';
 import { closeDb, initDb } from './db.js';
+import { logger } from './logger.js';
 import authRoutes from './routes/auth.js';
 import chatsRoutes from './routes/chats.js';
 import filesRoutes from './routes/files.js';
@@ -31,6 +32,29 @@ export function createLiteChatServer({ dbPath = null } = {}) {
   app.use(cookieParser());
   app.use(express.json({ limit: config.maxJsonBytes }));
   app.use(attachAccessContext);
+
+  // HTTP 访问日志（重点记录 /api/* 与异常状态，静态资源降级为 debug）
+  app.use((req, res, next) => {
+    const startAt = Date.now();
+    res.on('finish', () => {
+      const urlPath = String(req.originalUrl || req.url || '').split('?')[0];
+      const isApi = urlPath.startsWith('/api/');
+      const isErr = res.statusCode >= 400;
+      const meta = {
+        ip: req.accessInfo?.clientIp || 'unknown',
+        lan: req.accessInfo?.trustedLan ? 'yes' : 'no',
+        ms: Date.now() - startAt,
+      };
+      if (isErr) {
+        logger.warn('HTTP', `${req.method} ${urlPath} ${res.statusCode}`, meta);
+      } else if (isApi) {
+        logger.info('HTTP', `${req.method} ${urlPath} ${res.statusCode}`, meta);
+      } else {
+        logger.debug('HTTP', `${req.method} ${urlPath} ${res.statusCode}`, meta);
+      }
+    });
+    next();
+  });
 
   // 处理 JSON 解析错误：脚本接口返回纯文本，其余返回 JSON
   app.use((err, req, res, next) => {
@@ -104,16 +128,22 @@ export function createLiteChatServer({ dbPath = null } = {}) {
   // 定期清理过期草稿与过期/失权待确认工具调用
   const cleanupTimer = setInterval(() => {
     try {
-      cleanupExpiredDrafts();
+      const draftsRemoved = cleanupExpiredDrafts();
       const expired = expirePendingToolCalls();
+      if (draftsRemoved > 0) {
+        logger.info('CLEANUP', '已清理过期草稿附件', { count: draftsRemoved });
+      }
+      if (expired.length > 0) {
+        logger.info('CLEANUP', '已使过期或失权的工具确认失效', { count: expired.length });
+      }
       for (const item of expired) {
         broadcastWebEvent('tool.result', {
           conversationId: item.conversationId,
           toolCall: { id: item.id, state: item.state },
         });
       }
-    } catch {
-      // 定期任务异常不崩溃服务
+    } catch (err) {
+      logger.warn('CLEANUP', '定期清理任务异常', { err: err?.message });
     }
   }, 15_000);
   cleanupTimer.unref?.();
@@ -145,14 +175,34 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve
 if (isMain) {
   const { httpServer, shutdown } = createLiteChatServer();
   httpServer.listen(config.port, config.host, () => {
-    console.log(`LiteChat 服务已启动：http://${config.host}:${config.port}`);
+    logger.info('SERVER', `LiteChat 服务已启动`, {
+      url: `http://${config.host}:${config.port}`,
+      dataDir: config.dataDir,
+      logLevel: process.env.LITECHAT_LOG_LEVEL || 'info',
+    });
   });
 
-  const handleExit = () => {
+  process.on('unhandledRejection', (reason) => {
+    logger.error('PROCESS', '未处理的 Promise 拒绝', {
+      err: reason instanceof Error ? reason.message : String(reason),
+    });
+  });
+  process.on('uncaughtException', (err) => {
+    logger.error('PROCESS', '未捕获的异常', { err: err?.message || String(err) });
+  });
+
+  const handleExit = (signal) => {
+    logger.info('SERVER', '正在停止服务', { signal });
     shutdown()
-      .then(() => process.exit(0))
-      .catch(() => process.exit(1));
+      .then(() => {
+        logger.info('SERVER', '服务已安全退出');
+        process.exit(0);
+      })
+      .catch((err) => {
+        logger.error('SERVER', '退出过程中发生异常', { err: err?.message });
+        process.exit(1);
+      });
   };
-  process.on('SIGINT', handleExit);
-  process.on('SIGTERM', handleExit);
+  process.on('SIGINT', () => handleExit('SIGINT'));
+  process.on('SIGTERM', () => handleExit('SIGTERM'));
 }

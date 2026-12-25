@@ -26,9 +26,11 @@ npm start
 # 终端 1：后端服务（默认监听 0.0.0.0:8420）
 npm run dev:server
 
-# 终端 2：前端 Vite 开发服务器（监听 0.0.0.0:8421，代理 /api 与 /ws 到 8420）
+# 终端 2：前端 Vite 开发服务器（监听 https://0.0.0.0:8421，代理 /api 与 /ws 到 8420）
 npm run dev:web
 ```
+
+> 前端开发服务默认加载 `E:\备忘信息\ssl证书文件\server.crt` 与 `server.key` 启用 HTTPS（可通过 `VITE_SSL_CERT` / `VITE_SSL_KEY` 覆盖；证书缺失时自动回退 HTTP）。
 
 运行自动化测试：
 
@@ -47,6 +49,7 @@ npm test
 | `LITECHAT_ALLOWED_HOSTS` | 空 | 可选允许的 Host 白名单（逗号分隔） |
 | `LITECHAT_PROXY_HEADERS` | 空 | 额外的反向代理标记请求头（逗号分隔，小写） |
 | `LITECHAT_SECURE_COOKIE` | `false` | 设为 `true` 时无条件为登录 Cookie 启用 `Secure` |
+| `LITECHAT_LOG_LEVEL` | `info` | 日志级别：`debug` / `info` / `warn` / `error` |
 
 ## 访问控制与同机 Nginx 示例
 
@@ -100,7 +103,7 @@ Authorization: Bearer <脚本 Token>
 ```json
 {
   "session_id": "本次启动生成的 UUID",
-  "request_id": "本轮口述生成的 UUID（网络重试沿用原值）",
+  "request_id": "可选：本轮口述的 UUID（网络重试沿用原值以去重）",
   "text": "帮我设置明天下午三点的会议提醒"
 }
 ```

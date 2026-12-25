@@ -11,12 +11,13 @@ LiteChat 是个人自用的单账号 AI 对话应用（Vue 3 + Vite 网页/PWA�
 ## 工程文件职责
 
 - `package.json`：根工程配置与脚本（`dev:server`、`dev:web`、`build`、`start`、`test`）。运行要求 Node.js >= 22.5（使用内置 `node:sqlite`）。
-- `vite.config.js`：Vite 构建配置，前端根目录为 `web/`，构建输出到 `web/dist/`，开发态监听 `0.0.0.0:8421` 并代理 `/api` 与 `/ws` 到 `127.0.0.1:8420`；线上后端默认监听 `0.0.0.0:8420`。
+- `vite.config.js`：Vite 构建配置，前端根目录为 `web/`，构建输出到 `web/dist/`，开发态监听 `https://0.0.0.0:8421`（加载 `E:\备忘信息\ssl证书文件\server.crt` 与 `server.key`，缺失时回退 HTTP，支持 `VITE_SSL_CERT`/`VITE_SSL_KEY` 覆盖）并代理 `/api` 与 `/ws` 到 `127.0.0.1:8420`；线上后端默认监听 `0.0.0.0:8420`。
 
 ### 后端 (`server/`)
 
 - `server/index.js`：服务总入口，组装 Express 应用、挂载共享端口 WebSocket、托管 `web/dist/` 静态资源、定期清理过期草稿与失效待确认工具调用、优雅退出回收 stdio 子进程。
 - `server/config.js`：运行端口、数据目录（`data/`）、附件限制、超时参数、安全 Cookie 与限流常量。
+- `server/logger.js`：轻量统一后端日志模块（时间戳/级别/作用域/脱敏键值，通过 `LITECHAT_LOG_LEVEL` 控制，绝不记录密码、Token、API 密钥或对话正文）。
 - `server/db.js`：SQLite（WAL + 外键）建表与迁移、`runTransaction` 同步事务、服务重启状态恢复（将 `running` 消息置为不完整、`executing` 工具置为 `unknown`）、键值设置与脱敏审计日志。
 - `server/security/access.js`：HTTP 与 WebSocket 共用的来源判定函数（`evaluateAccess`）。严格按顺序判定：未知 → 存在代理头（忽略大小写，含 `Forwarded`、`X-Forwarded-*`、`X-Real-IP`、`Via` 与专用标记）→ 本机回环（`127.0.0.0/8`、`::1`）或 RFC1918 / IPv6 ULA 私有网段（免登录全权限）→ 其他来源（必须认证）；提供 `Host` 与 `Origin` 同源校验。
 - `server/security/auth.js`：访问密码 `scrypt` 慢哈希与并发限制、会话/脚本 Token SHA-256 摘要校验、上游与 MCP 密钥 AES-256-GCM 加密/解密。
@@ -34,7 +35,7 @@ LiteChat 是个人自用的单账号 AI 对话应用（Vue 3 + Vite 网页/PWA�
 - `server/routes/settings.js`：`/api/settings/*`（配置引导、上游与模型 CRUD、拉取模型、助手 CRUD 含默认思考深度、入口绑定与辅助模型、MCP CRUD/启停/测试/发现、单个工具启停 `POST /mcp/:id/tools/:toolId/toggle`、批量工具启停 `PUT /mcp/:id/tools/enabled`、未保存草稿测试与探测 `POST /mcp/test-draft` 与 `POST /mcp/discover-draft`，以及受保护且禁缓存的按需密钥回显 `GET /providers/:id/secret` 与 `GET /mcp/:id/secret`）。
 - `server/routes/chats.js`：`/api/chats/*`（列表/跨来源搜索、详情、重命名、切模型、`PUT /:id/reasoning` 切换思考深度、删除并清理工作目录）。
 - `server/routes/files.js`：`/api/files/*`（草稿上传/预览/删除、资料空间与单会话查询、受控读取/下载且禁止缓存）。
-- `server/routes/shortcut.js`：`POST /api/shortcut/chat`（Siri / 快捷指令纯文本对话接口）。
+- `server/routes/shortcut.js`：`POST /api/shortcut/chat`（Siri / 快捷指令纯文本对话接口；`session_id` 与 `text` 必填，`request_id` 可选，传入时启用幂等去重）。
 
 ### 前端 (`web/`)
 

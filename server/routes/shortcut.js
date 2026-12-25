@@ -21,15 +21,19 @@ router.post('/chat', requireShortcutAuth, async (req, res) => {
   const requestId = req.body?.request_id;
   const text = req.body?.text;
 
-  if (typeof sessionId !== 'string' || typeof requestId !== 'string' || typeof text !== 'string') {
-    res.status(400).send('请求缺少有效的 session_id、request_id 或 text 字段。');
+  if (typeof sessionId !== 'string' || typeof text !== 'string') {
+    res.status(400).send('请求缺少有效的 session_id 或 text 字段。');
+    return;
+  }
+  if (requestId !== undefined && requestId !== null && typeof requestId !== 'string') {
+    res.status(400).send('request_id 必须为字符串。');
     return;
   }
 
   try {
     const result = await handleShortcutChat({
       externalSessionId: sessionId,
-      requestId,
+      requestId: typeof requestId === 'string' ? requestId : '',
       text,
     });
     res.status(result.httpStatus).send(result.text);
