@@ -1,13 +1,15 @@
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import multer from 'multer';
 import { runTransaction } from '../db.js';
+import { isLocalExplorerAllowed } from '../security/access.js';
 import { isConversationBusy, expirePendingToolCalls } from '../services/chat.js';
 import { deleteDraftFile, getDraftFile, removeConversationWorkspaceDir } from '../services/files.js';
 import { browse, editText, workspaceTools } from '../services/workspaceTools.js';
-import { all, atPath, byId, changes, checkVersion, copyNode, ensureDirChain, fail, history, importTemplate, MAX_WORKSPACE_FILE_BYTES, mutate, nodes, one, permissions, publicNode, rollbackBatch, run, snapshot,
+import { all, atPath, byId, changes, checkVersion, copyNode, disk, ensureDirChain, fail, history, importTemplate, MAX_WORKSPACE_FILE_BYTES, mutate, nodes, one, permissions, publicNode, rollbackBatch, run, snapshot,
   template, templateBytes, uid, uniquePath, validPath, validateBytes } from '../services/workspace.js';
 import { requireSameOriginAndCsrf, requireWebAuth } from './middleware.js';
 
@@ -181,6 +183,41 @@ router.post('/workspaces/:space/upload', (req, res, next) => {
 router.post('/workspaces/:space/copy', (req, res) => {
   const { id, targetDir = '' } = req.body || {};
   res.json(publicNode(copyNode(req.params.space, id, targetDir)));
+});
+router.post('/workspaces/:space/reveal', (req, res) => {
+  // 调用 explorer.exe 前再次严格校验平台、代理头与本机真实 TCP IP（仅环回与本机网卡 IP 允许）
+  if (!isLocalExplorerAllowed(req)) {
+    fail('permission_denied', '仅支持在运行服务的 Windows 本机访问时打开资源管理器');
+  }
+  const space = req.params.space;
+  const nodeId = typeof req.body?.id === 'string' && req.body.id ? req.body.id : '';
+  let targetPath;
+  let selectFile = false;
+  if (nodeId) {
+    const node = byId(nodeId);
+    if (!node || node.space !== space || node.deleted) fail('not_found', '文件或目录不存在');
+    targetPath = disk(space, node.path);
+    selectFile = node.kind === 'file';
+  } else {
+    targetPath = disk(space);
+    if (!fs.existsSync(targetPath)) {
+      if (one('SELECT id FROM projects WHERE id=?', space)) {
+        fs.mkdirSync(targetPath, { recursive: true });
+      } else {
+        fail('not_found', '工作目录尚未创建');
+      }
+    }
+  }
+  if (!fs.existsSync(targetPath)) fail('not_found', '目标路径不存在于磁盘');
+  try {
+    const args = selectFile ? ['/select,', targetPath] : [targetPath];
+    const child = spawn('explorer.exe', args, { detached: true, stdio: 'ignore', shell: false });
+    child.on('error', () => {});
+    child.unref();
+    res.json({ ok: true });
+  } catch {
+    fail('io_error', '无法启动资源管理器');
+  }
 });
 router.post('/workspaces/:space/nodes', (req, res) => {
   const { space } = req.params;

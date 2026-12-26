@@ -25,6 +25,7 @@ export const state = reactive({
   tokenConfigured: false,
   tokenCreatedAt: null,
   isHttps: false,
+  canRevealInExplorer: false,
 
   theme: resolveInitialTheme(),
   online: navigator.onLine,
@@ -528,6 +529,7 @@ export async function bootstrapApp() {
     state.passwordInitialized = auth.passwordInitialized;
     state.tokenConfigured = auth.tokenConfigured;
     state.isHttps = auth.isHttps;
+    state.canRevealInExplorer = Boolean(auth.canRevealInExplorer);
     setCsrfToken(auth.csrfToken);
 
     if (auth.authenticated) {

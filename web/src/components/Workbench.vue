@@ -6,7 +6,7 @@ import { getFileIcon } from '../lib/fileIcons.js';
 import { openConversation, showToast, startNewChat, state } from '../lib/store.js';
 import { fileUrl, svgImage } from '../lib/preview.js';
 import { parseMarkdownBlocks, tryParseSimpleCsv } from '../lib/markdown.js';
-import { formatFileSize } from '../lib/format.js';
+import { copyToClipboard, formatFileSize } from '../lib/format.js';
 import {
   useWorkbench,
   binary,
@@ -26,7 +26,7 @@ import './workspace.css';
 
 const {
   project, spaces, space, current, readonly, tree, tabs, active, selected, expanded, search, trash, timeline, diff, mode, page, frame, runtimeError, clipboard, layout, prefix, visible,
-  display, focus, pinTab, getHistory, open, refresh, save, closeTab, leave, choose, create, uploadBatch, modify, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
+  display, focus, pinTab, getHistory, open, refresh, save, closeTab, closeTabs, revealInExplorer, revealInTree, leave, choose, create, uploadBatch, modify, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
 } = useWorkbench();
 
 const picker = ref(null);
@@ -40,6 +40,8 @@ const uploadBaseDir = ref('');
 // 右键菜单状态（无 menuTitle；支持再次右键直接切换并重定位，不弹出浏览器原生菜单）
 const ctxMenu = ref(null); // { x, y, node, kind: 'file'|'dir'|'bg'|'trash' }
 const ctxMenuEl = ref(null);
+const tabCtxMenu = ref(null); // { x, y, tab }
+const tabCtxMenuEl = ref(null);
 
 // 拖拽状态
 const dragOverBg = ref(false);
@@ -153,6 +155,7 @@ watch(() => state.fileRequest, request => { if (request?.search) toggleSearch(tr
 watch([space, trash], () => {
   editing.value = null;
   ctxMenu.value = null;
+  tabCtxMenu.value = null;
   toggleSearch(false);
 });
 
@@ -305,10 +308,79 @@ function openContextMenu(event, node = null) {
   event.preventDefault();
   event.stopPropagation();
   if (node?.id === 'draft') return;
+  tabCtxMenu.value = null;
   if (node) selected.value = node;
   const kind = trash.value ? 'trash' : node ? (node.kind === 'dir' ? 'dir' : 'file') : 'bg';
   ctxMenu.value = { x: event.clientX, y: event.clientY, node: node || null, kind };
   positionContextMenu(event.clientX, event.clientY);
+}
+
+function openTabContextMenu(event, tab) {
+  if (!tab) return;
+  event.preventDefault();
+  event.stopPropagation();
+  ctxMenu.value = null;
+  tabCtxMenu.value = { x: event.clientX, y: event.clientY, tab };
+  nextTick(() => {
+    const el = tabCtxMenuEl.value;
+    if (!el || !tabCtxMenu.value) return;
+    const w = el.offsetWidth || 190;
+    const h = el.offsetHeight || 220;
+    tabCtxMenu.value.x = Math.max(6, Math.min(window.innerWidth - w - 6, event.clientX));
+    tabCtxMenu.value.y = Math.max(6, Math.min(window.innerHeight - h - 6, event.clientY));
+  });
+}
+
+function onTabBackdropContextMenu(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  tabCtxMenu.value = null;
+  nextTick(() => {
+    const target = document.elementFromPoint(event.clientX, event.clientY);
+    const tabEl = target?.closest?.('[data-tab-id]');
+    if (tabEl) {
+      const tabId = tabEl.getAttribute('data-tab-id');
+      const tab = tabs.value.find(item => item.id === tabId);
+      if (tab) openTabContextMenu(event, tab);
+    }
+  });
+}
+
+function handleTabCtxAction(action) {
+  const menu = tabCtxMenu.value;
+  const tab = menu?.tab;
+  tabCtxMenu.value = null;
+  if (!tab) return;
+  const idx = tabs.value.indexOf(tab);
+  switch (action) {
+    case 'close':
+      closeTab(tab).catch(warn);
+      break;
+    case 'closeOthers':
+      closeTabs(tabs.value.filter(item => item !== tab)).catch(warn);
+      break;
+    case 'closeRight':
+      if (idx >= 0) closeTabs(tabs.value.slice(idx + 1)).catch(warn);
+      break;
+    case 'closeSaved':
+      closeTabs(tabs.value.filter(item => !dirty(item))).catch(warn);
+      break;
+    case 'closeAll':
+      closeTabs([...tabs.value]).catch(warn);
+      break;
+    case 'pin':
+      pinTab(tab);
+      break;
+    case 'copyPath':
+      copyToClipboard(tab.path).then(() => showToast('已复制路径')).catch(warn);
+      break;
+    case 'revealTree':
+      revealInTree(tab);
+      break;
+    case 'revealExplorer':
+      revealInExplorer(tab).catch(warn);
+      break;
+  }
 }
 
 function onBackdropContextMenu(event) {
@@ -419,6 +491,9 @@ function handleCtxAction(action) {
     case 'toggleTrash':
       trash.value = !trash.value;
       selected.value = null;
+      break;
+    case 'revealExplorer':
+      revealInExplorer(node || null).catch(warn);
       break;
   }
 }
@@ -595,8 +670,9 @@ async function handleDrop(event, targetDirNode = null) {
 }
 
 function handleGlobalKeydown(event) {
-  if (event.key === 'Escape' && ctxMenu.value) {
-    ctxMenu.value = null;
+  if (event.key === 'Escape') {
+    if (ctxMenu.value) ctxMenu.value = null;
+    if (tabCtxMenu.value) tabCtxMenu.value = null;
   }
 }
 
@@ -819,11 +895,13 @@ onBeforeUnmount(() => {
             <div
               v-for="tab in tabs"
               :key="tab.id"
+              :data-tab-id="tab.id"
               class="file-tab"
               :class="{ chosen: active === tab, 'is-preview': tab.preview }"
               :title="tab.path"
               @click="focus(tab)"
               @dblclick.stop="closeTab(tab).catch(warn)"
+              @contextmenu="openTabContextMenu($event, tab)"
               @mousedown.middle.prevent
               @auxclick.middle.prevent="closeTab(tab).catch(warn)"
             >
@@ -855,7 +933,24 @@ onBeforeUnmount(() => {
               <button class="ico" :class="{ chosen: imgFit }" title="适应窗口" aria-label="适应窗口" @click="toggleImageFit"><Icon name="fitScreen" :size="16" /></button>
             </template>
 
-            <!-- 源码 / 预览 单按钮切换 -->
+            <!-- 源码 / 预览 单按钮切换（HTML 与 md/svg/csv/json 统一使用预览与源码图标切换） -->
+            <template v-else-if="ext(active) === 'html' && !active.deleted">
+              <button
+                v-if="mode === 'run'"
+                class="ico"
+                title="编辑源码"
+                aria-label="编辑源码"
+                @click="display('edit')"
+              ><Icon name="code" :size="16" /></button>
+              <button
+                v-else-if="!readonly"
+                class="ico"
+                title="预览"
+                aria-label="预览"
+                @click="runPage().catch(warn)"
+              ><Icon name="eye" :size="16" /></button>
+            </template>
+
             <template v-else-if="canPreview(active)">
               <button
                 v-if="mode === 'preview'"
@@ -871,11 +966,6 @@ onBeforeUnmount(() => {
                 aria-label="预览"
                 @click="display('preview')"
               ><Icon name="eye" :size="16" /></button>
-            </template>
-
-            <template v-if="ext(active) === 'html' && !readonly && !active.deleted">
-              <button class="ico" :title="page ? '重载' : '运行'" :aria-label="page ? '重载' : '运行'" @click="runPage().catch(warn)"><Icon name="zap" :size="16" /></button>
-              <button v-if="page" class="ico" title="停止" aria-label="停止" @click="display('edit')"><Icon name="stop" :size="16" /></button>
             </template>
 
             <button
@@ -1035,6 +1125,7 @@ onBeforeUnmount(() => {
             <button class="ctx-item" @click="handleCtxAction('open')"><span>打开</span><kbd>Enter</kbd></button>
             <button v-if="canPreview(ctxMenu.node)" class="ctx-item" @click="handleCtxAction('preview')"><span>预览</span></button>
             <button v-if="!readonly && (project || space === state.activeChatId)" class="ctx-item" @click="handleCtxAction('attach')"><span>附加到聊天</span></button>
+            <button v-if="state.canRevealInExplorer" class="ctx-item" @click="handleCtxAction('revealExplorer')"><span>在资源管理器中打开</span></button>
             <button class="ctx-item" @click="handleCtxAction('download')"><span>下载</span></button>
             <div class="ctx-sep"></div>
             <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('copy')"><span>复制</span><kbd>Ctrl+C</kbd></button>
@@ -1050,6 +1141,7 @@ onBeforeUnmount(() => {
             <button v-if="!readonly && clipboard" class="ctx-item" @click="handleCtxAction('paste')"><span>粘贴</span><kbd>Ctrl+V</kbd></button>
             <div v-if="!readonly" class="ctx-sep"></div>
             <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('setUploadDir')"><span>{{ state.directory === ctxMenu.node?.path ? '取消上传目录' : '设为聊天上传目录' }}</span></button>
+            <button v-if="state.canRevealInExplorer" class="ctx-item" @click="handleCtxAction('revealExplorer')"><span>在资源管理器中打开</span></button>
             <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('copy')"><span>复制</span><kbd>Ctrl+C</kbd></button>
             <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('cut')"><span>剪切</span><kbd>Ctrl+X</kbd></button>
             <div v-if="!readonly" class="ctx-sep"></div>
@@ -1063,9 +1155,38 @@ onBeforeUnmount(() => {
             <button v-if="!readonly && clipboard" class="ctx-item" @click="handleCtxAction('paste')"><span>粘贴</span><kbd>Ctrl+V</kbd></button>
             <div class="ctx-sep"></div>
             <button class="ctx-item" @click="handleCtxAction('search')"><span>搜索文件</span><kbd>Ctrl+K</kbd></button>
+            <button v-if="state.canRevealInExplorer" class="ctx-item" @click="handleCtxAction('revealExplorer')"><span>在资源管理器中打开</span></button>
             <button class="ctx-item" @click="handleCtxAction('toggleTrash')"><span>回收站</span></button>
             <button class="ctx-item" @click="handleCtxAction('refresh')"><span>刷新</span></button>
           </template>
+        </div>
+      </div>
+
+      <!-- 编辑器标签右键菜单 -->
+      <div
+        v-if="tabCtxMenu"
+        class="ctx-backdrop"
+        @click="tabCtxMenu = null"
+        @contextmenu="onTabBackdropContextMenu"
+      >
+        <div
+          ref="tabCtxMenuEl"
+          class="ctx-menu"
+          role="menu"
+          :style="{ left: tabCtxMenu.x + 'px', top: tabCtxMenu.y + 'px' }"
+          @click.stop
+          @contextmenu.prevent.stop
+        >
+          <button class="ctx-item" @click="handleTabCtxAction('close')"><span>关闭</span></button>
+          <button class="ctx-item" :disabled="tabs.length <= 1" @click="handleTabCtxAction('closeOthers')"><span>关闭其他</span></button>
+          <button class="ctx-item" :disabled="tabs.indexOf(tabCtxMenu.tab) >= tabs.length - 1" @click="handleTabCtxAction('closeRight')"><span>关闭右侧</span></button>
+          <button class="ctx-item" :disabled="!tabs.some(t => !dirty(t))" @click="handleTabCtxAction('closeSaved')"><span>关闭已保存</span></button>
+          <button class="ctx-item" @click="handleTabCtxAction('closeAll')"><span>关闭全部</span></button>
+          <div class="ctx-sep"></div>
+          <button v-if="tabCtxMenu.tab?.preview" class="ctx-item" @click="handleTabCtxAction('pin')"><span>固定标签</span></button>
+          <button class="ctx-item" @click="handleTabCtxAction('copyPath')"><span>复制相对路径</span></button>
+          <button class="ctx-item" @click="handleTabCtxAction('revealTree')"><span>在文件树中定位</span></button>
+          <button v-if="state.canRevealInExplorer" class="ctx-item" @click="handleTabCtxAction('revealExplorer')"><span>在资源管理器中打开</span></button>
         </div>
       </div>
     </Teleport>

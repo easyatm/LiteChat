@@ -210,6 +210,11 @@ export function useWorkbench() {
   }
 
   function focus(tab, preferredMode, switchView = true) {
+    // 若点击的是当前已激活的标签且未显式指定模式，直接保留当前视图与内容，不重复加载或重置模式
+    if (tab && active.value === tab && !preferredMode) {
+      if (switchView) layout.view = 'edit';
+      return;
+    }
     active.value = tab || null;
     if (tab) {
       selected.value = tree.value.find(item => item.id === tab.id) || null;
@@ -254,7 +259,16 @@ export function useWorkbench() {
     let tab = tabs.value.find(item => item.id === node.id);
     if (tab) {
       // 如果双击打开已有预览标签，则固定它
-      if (!wantPreview && tab.preview) tab.preview = false;
+      if (!wantPreview && tab.preview) {
+        tab.preview = false;
+        schedulePersist();
+      }
+      // 已经是当前打开/预览中的文件且无需跳转行号或对比版本时，不重新加载、不重置视图
+      if (active.value === tab && !version && !line && !options.mode) {
+        selected.value = node;
+        if (options.switchView !== false) layout.view = 'edit';
+        return;
+      }
     } else {
       const isBin = binary(node);
       const isImg = image(node);
@@ -347,6 +361,46 @@ export function useWorkbench() {
       const next = tabs.value[idx] || tabs.value[idx - 1] || null;
       focus(next);
     }
+    schedulePersist();
+  }
+
+  async function closeTabs(list) {
+    const targets = [...(list || [])];
+    for (const tab of targets) {
+      if (!tabs.value.includes(tab)) continue;
+      if (dirty(tab)) {
+        const choice = await showUnsavedDialog(tab.path);
+        if (choice === 'cancel') return;
+        if (choice === 'save') {
+          await save(tab);
+          if (dirty(tab)) return;
+        }
+      }
+      tabs.value = tabs.value.filter(item => item !== tab);
+    }
+    if (active.value && !tabs.value.includes(active.value)) {
+      focus(tabs.value.at(-1) || null);
+    }
+    schedulePersist();
+  }
+
+  async function revealInExplorer(node = null) {
+    if (!space.value) return;
+    await api(`/api/workspaces/${encodeURIComponent(space.value)}/reveal`, {
+      method: 'POST',
+      body: node?.id ? { id: node.id } : {},
+    });
+  }
+
+  function revealInTree(node) {
+    if (!node) return;
+    const target = tree.value.find(item => item.id === node.id) || node;
+    layout.left = true;
+    layout.view = 'files';
+    trash.value = false;
+    search.value = '';
+    reveal(target.path);
+    selected.value = target;
     schedulePersist();
   }
 
@@ -732,6 +786,6 @@ export function useWorkbench() {
 
   return {
     project, spaces, space, current, readonly, tree, tabs, active, selected, expanded, search, trash, timeline, diff, mode, page, frame, runtimeError, clipboard, layout, prefix, visible,
-    display, focus, pinTab, getHistory, open, refresh, save, closeTab, leave, choose, create, uploadFile, uploadBatch, copyNodeTo, modify, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
+    display, focus, pinTab, getHistory, open, refresh, save, closeTab, closeTabs, revealInExplorer, revealInTree, leave, choose, create, uploadFile, uploadBatch, copyNodeTo, modify, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
   };
 }

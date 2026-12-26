@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import os from 'node:os';
 import test from 'node:test';
-import { evaluateAccess, isOriginAllowed } from '../server/security/access.js';
+import { evaluateAccess, isLocalExplorerAllowed, isOriginAllowed } from '../server/security/access.js';
 import {
   decryptSecret,
   encryptSecret,
@@ -136,4 +137,26 @@ test('登录与脚本 Token 限流相互独立', () => {
   assert.equal(tokenLimiter.check('4.4.4.4').allowed, true);
   loginLimiter.reset();
   tokenLimiter.reset();
+});
+
+test('资源管理器本机判定：仅 win32 且无代理头的本机环回/网卡 IP 允许，远程或代理拒绝', () => {
+  const isWin = process.platform === 'win32';
+  // 环回地址无代理头
+  assert.equal(isLocalExplorerAllowed({ socket: { remoteAddress: '127.0.0.1' }, headers: {} }), isWin);
+  assert.equal(isLocalExplorerAllowed({ socket: { remoteAddress: '::1' }, headers: {} }), isWin);
+  assert.equal(isLocalExplorerAllowed({ socket: { remoteAddress: '::ffff:127.0.0.1' }, headers: {} }), isWin);
+  // 本机任意网卡 IPv4 地址
+  const localIpv4 = Object.values(os.networkInterfaces())
+    .flat()
+    .find((info) => info && info.family === 'IPv4' && !info.internal)?.address;
+  if (localIpv4) {
+    assert.equal(isLocalExplorerAllowed({ socket: { remoteAddress: localIpv4 }, headers: {} }), isWin);
+  }
+  // 存在代理头（即使声称回环）必须拒绝
+  assert.equal(
+    isLocalExplorerAllowed({ socket: { remoteAddress: '127.0.0.1' }, headers: { 'x-forwarded-for': '127.0.0.1' } }),
+    false,
+  );
+  // 其他远程 IP 必须拒绝
+  assert.equal(isLocalExplorerAllowed({ socket: { remoteAddress: '203.0.113.99' }, headers: {} }), false);
 });

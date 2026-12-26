@@ -10,6 +10,7 @@ import {
   verifyPassword,
 } from '../security/auth.js';
 import { loginLimiter } from '../security/rateLimit.js';
+import { isLocalExplorerAllowed } from '../security/access.js';
 import { disconnectAuthSessions } from '../ws.js';
 import { requireSameOriginAndCsrf, requireWebAuth, resolveWebSession } from './middleware.js';
 
@@ -59,6 +60,7 @@ router.get('/status', (req, res) => {
     csrfToken: session?.csrf_token || '',
     tokenConfigured: Boolean(getSetting('script_token_hash', '')),
     isHttps: accessInfo.isHttps,
+    canRevealInExplorer: isLocalExplorerAllowed(req),
   });
 });
 

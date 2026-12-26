@@ -1,4 +1,5 @@
 import net from 'node:net';
+import os from 'node:os';
 import { config } from '../config.js';
 
 // 内网直连与反向代理来源判定模块（HTTP 与 WebSocket 握手共用）
@@ -164,6 +165,37 @@ export function isLoopbackAddress(addr) {
     return addr.groups.slice(0, 7).every((g) => g === 0) && addr.groups[7] === 1;
   }
   return false;
+}
+
+/**
+ * 判断规范化地址是否为本机 IP（环回地址或本机任意网卡 IP）
+ */
+export function isLocalMachineAddress(addr) {
+  if (!addr) return false;
+  if (isLoopbackAddress(addr)) return true;
+  const ifaces = os.networkInterfaces();
+  for (const list of Object.values(ifaces)) {
+    if (!Array.isArray(list)) continue;
+    for (const iface of list) {
+      const localAddr = normalizeRemoteAddress(iface.address);
+      if (!localAddr || localAddr.family !== addr.family) continue;
+      if (addr.family === 4 && localAddr.v4Int === addr.v4Int) return true;
+      if (addr.family === 6 && localAddr.groups.every((g, i) => g === addr.groups[i])) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 判断当前请求是否允许调用本机 Windows 资源管理器
+ * 严格要求：win32 系统、无代理头、真实 TCP 对端为本机环回或本机网卡 IP
+ */
+export function isLocalExplorerAllowed(req) {
+  if (process.platform !== 'win32') return false;
+  const access = req?.accessInfo || evaluateAccess(req);
+  if (access.proxyHeaderPresent) return false;
+  const addr = normalizeRemoteAddress(req?.socket?.remoteAddress);
+  return isLocalMachineAddress(addr);
 }
 
 /**

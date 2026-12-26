@@ -344,7 +344,8 @@
   gap:16px;
   text-align:left;
 }
-.ctx-item:hover { background:var(--hover) }
+.ctx-item:hover:not(:disabled) { background:var(--hover) }
+.ctx-item:disabled { opacity:.42;cursor:default }
 .ctx-item.is-danger { color:var(--red) }
 .ctx-item.is-danger:hover { background:var(--danger) }
 .ctx-item kbd {
