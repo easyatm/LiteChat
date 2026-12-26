@@ -1601,6 +1601,91 @@ textarea.input {
   line-height: 1.75;
   overflow-wrap: anywhere;
 }
+.log-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.log-select {
+  width: auto;
+  min-width: 112px;
+  min-height: 38px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.log-search {
+  flex: 1;
+  min-width: 180px;
+  min-height: 38px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.log-row {
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+.log-row:hover,
+.log-row:focus-visible,
+.log-row.is-active {
+  background: var(--hover);
+  outline: none;
+}
+.settingsPanel .body.is-log-detail {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.log-editor-card {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 360px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--bg);
+}
+.log-editor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  flex: none;
+}
+.log-detail-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.log-detail-tabs button {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+  color: var(--muted);
+  border-radius: 6px;
+}
+.log-detail-tabs button.active {
+  background: var(--tone);
+  color: var(--rust);
+  font-weight: 600;
+}
+.log-editor-pane {
+  flex: 1;
+  min-height: 320px;
+  min-width: 0;
+  display: flex;
+}
+.chip.log-chip-err {
+  color: var(--red);
+  background: var(--danger);
+}
 .guide {
   padding-left: 20px;
   line-height: 1.9;

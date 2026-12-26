@@ -1,11 +1,13 @@
 <script setup>
 import TemplateEditor from './TemplateEditor.vue';
-import { computed, ref, watch } from 'vue';
+import CodeEditor from './CodeEditor.vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import AgentFace from './AgentFace.vue';
 import Icon from './Icon.vue';
 import { apiRequest } from '../lib/api.js';
 import {
   copyToClipboard,
+  formatFileSize,
   formatTime,
   policyLabels,
   previewMcpEndpoint,
@@ -37,6 +39,7 @@ const navItems = [
   { key: 'siri', label: 'Siri / 快捷指令', icon: 'wave' },
   { key: 'mcp', label: 'MCP', icon: 'tools' },
   { key: 'security', label: '访问安全', icon: 'lock' },
+  { key: 'upstreamLogs', label: '访问明细', icon: 'list' },
 ];
 
 const currentTitle = computed(() => navItems.find((n) => n.key === state.settingsTab)?.label || '设置');
@@ -68,6 +71,8 @@ watch(
       loadAudit();
       loadScriptToken();
       loadAccessPassword();
+    } else if (tab === 'upstreamLogs') {
+      loadUpstreamLogs(false);
     }
   },
   { immediate: true },
@@ -1050,6 +1055,225 @@ async function copyValue(text) {
   showToast(ok ? '已复制到剪贴板' : '复制失败，请手动复制');
 }
 
+// ============ 上游 AI 访问明细 ============
+const upstreamLogs = ref([]);
+const upstreamLogsLoading = ref(false);
+const upstreamLogsTotal = ref(0);
+const upstreamLogsMaxCount = ref(200);
+const upstreamLogsMaxAllowed = ref(5000);
+const upstreamLogMaxInput = ref('200');
+const upstreamLogSavingConfig = ref(false);
+const upstreamLogsHasMore = ref(false);
+const upstreamLogsNextBeforeId = ref(null);
+const upstreamLogPurpose = ref('');
+const upstreamLogStatus = ref('');
+const upstreamLogQuery = ref('');
+const upstreamLogSelected = ref(null);
+const upstreamLogLastId = ref(null);
+const upstreamLogDetailLoading = ref(false);
+const upstreamLogDetailTab = ref('request'); // request | response
+const upstreamLogResMode = ref('formatted'); // formatted | raw
+const upstreamLogConfirmClear = ref(false);
+
+const logPurposeLabels = {
+  chat: '主对话',
+  aux: '辅助判定',
+  models: '模型拉取',
+};
+
+const logStatusLabels = {
+  completed: '完成',
+  incomplete: '未完成',
+  failed: '失败',
+  timeout: '超时',
+  aborted: '已中止',
+  error: '异常',
+};
+
+function formatJsonPretty(raw) {
+  if (raw === null || raw === undefined) return '';
+  if (typeof raw === 'object') {
+    try {
+      return JSON.stringify(raw, null, 2);
+    } catch {
+      return String(raw);
+    }
+  }
+  const text = String(raw);
+  if (!text.trim()) return '';
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
+}
+
+function formatLogUsageBrief(usage) {
+  if (!usage || typeof usage !== 'object') return '';
+  const inp = usage.input_tokens;
+  const out = usage.output_tokens;
+  if (inp == null && out == null) return '';
+  return `in ${inp ?? '-'} / out ${out ?? '-'}`;
+}
+
+function formatLogTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function logStatusChipClass(status) {
+  if (status === 'completed') return 'on';
+  if (status === 'failed' || status === 'error' || status === 'timeout') return 'log-chip-err';
+  return 'orange';
+}
+
+async function loadUpstreamLogs(append = false) {
+  if (upstreamLogsLoading.value) return;
+  upstreamLogsLoading.value = true;
+  if (!append) upstreamLogConfirmClear.value = false;
+  try {
+    const params = new URLSearchParams();
+    params.set('limit', '50');
+    if (upstreamLogPurpose.value) params.set('purpose', upstreamLogPurpose.value);
+    if (upstreamLogStatus.value) params.set('status', upstreamLogStatus.value);
+    if (upstreamLogQuery.value.trim()) params.set('q', upstreamLogQuery.value.trim());
+    if (append && upstreamLogsNextBeforeId.value) params.set('beforeId', String(upstreamLogsNextBeforeId.value));
+    const res = await apiRequest(`/api/settings/upstream-logs?${params.toString()}`);
+    const list = res.logs || [];
+    upstreamLogs.value = append ? [...upstreamLogs.value, ...list] : list;
+    upstreamLogsHasMore.value = Boolean(res.hasMore);
+    upstreamLogsNextBeforeId.value = res.nextBeforeId || null;
+    upstreamLogsTotal.value = Number(res.total || 0);
+    upstreamLogsMaxCount.value = Number(res.maxCount ?? 200);
+    upstreamLogsMaxAllowed.value = Number(res.maxAllowedCount ?? 5000);
+    if (!append) upstreamLogMaxInput.value = String(upstreamLogsMaxCount.value);
+  } catch (err) {
+    showToast(err.message || '读取访问明细失败');
+  } finally {
+    upstreamLogsLoading.value = false;
+  }
+}
+
+async function saveUpstreamLogConfig() {
+  const n = Number.parseInt(String(upstreamLogMaxInput.value ?? ''), 10);
+  if (!Number.isFinite(n) || n < 0 || n > upstreamLogsMaxAllowed.value) {
+    showToast(`请输入 0 至 ${upstreamLogsMaxAllowed.value} 之间的整数`);
+    return;
+  }
+  upstreamLogSavingConfig.value = true;
+  try {
+    const res = await apiRequest('/api/settings/upstream-logs/config', {
+      method: 'PUT',
+      body: { maxCount: n },
+    });
+    upstreamLogsMaxCount.value = res.maxCount;
+    upstreamLogMaxInput.value = String(res.maxCount);
+    showToast(res.maxCount === 0 ? '已关闭记录并清空明细' : `已保存，最多保留 ${res.maxCount} 条`);
+    upstreamLogSelected.value = null;
+    await loadUpstreamLogs(false);
+  } catch (err) {
+    showToast(err.message || '保存配置失败');
+  } finally {
+    upstreamLogSavingConfig.value = false;
+  }
+}
+
+async function openUpstreamLogDetail(item) {
+  upstreamLogLastId.value = item.id;
+  upstreamLogDetailLoading.value = true;
+  upstreamLogDetailTab.value = 'request';
+  upstreamLogResMode.value = item.stream ? 'formatted' : 'raw';
+  try {
+    const res = await apiRequest(`/api/settings/upstream-logs/${item.id}`);
+    upstreamLogSelected.value = res.log || null;
+  } catch (err) {
+    showToast(err.message || '读取明细详情失败');
+  } finally {
+    upstreamLogDetailLoading.value = false;
+  }
+}
+
+async function backToUpstreamLogList() {
+  upstreamLogSelected.value = null;
+  await nextTick();
+  const activeEl = document.querySelector('.log-row.is-active');
+  activeEl?.scrollIntoView({ block: 'nearest' });
+}
+
+async function handleDeleteUpstreamLog(id) {
+  try {
+    await apiRequest(`/api/settings/upstream-logs/${id}`, { method: 'DELETE' });
+    upstreamLogs.value = upstreamLogs.value.filter((item) => item.id !== id);
+    upstreamLogsTotal.value = Math.max(0, upstreamLogsTotal.value - 1);
+    if (upstreamLogSelected.value?.id === id) upstreamLogSelected.value = null;
+    if (upstreamLogLastId.value === id) upstreamLogLastId.value = null;
+    showToast('已删除明细');
+  } catch (err) {
+    showToast(err.message || '删除失败');
+  }
+}
+
+async function handleClearUpstreamLogs() {
+  if (!upstreamLogConfirmClear.value) {
+    upstreamLogConfirmClear.value = true;
+    return;
+  }
+  try {
+    await apiRequest('/api/settings/upstream-logs', { method: 'DELETE' });
+    upstreamLogs.value = [];
+    upstreamLogsTotal.value = 0;
+    upstreamLogsHasMore.value = false;
+    upstreamLogsNextBeforeId.value = null;
+    upstreamLogSelected.value = null;
+    upstreamLogLastId.value = null;
+    upstreamLogConfirmClear.value = false;
+    showToast('已清空访问明细');
+  } catch (err) {
+    showToast(err.message || '清空失败');
+  }
+}
+
+function isJsonText(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return false;
+  try {
+    const parsed = JSON.parse(text);
+    return typeof parsed === 'object' && parsed !== null;
+  } catch {
+    return false;
+  }
+}
+
+const formattedSelectedReqBody = computed(() =>
+  upstreamLogSelected.value ? formatJsonPretty(upstreamLogSelected.value.reqBodyText) : '',
+);
+const formattedSelectedResBody = computed(() => {
+  const detail = upstreamLogSelected.value;
+  if (!detail) return '';
+  if (detail.stream && upstreamLogResMode.value === 'formatted' && detail.resSummary) {
+    return formatJsonPretty(detail.resSummary);
+  }
+  return formatJsonPretty(detail.resBodyText);
+});
+const activeLogEditorContent = computed(() =>
+  upstreamLogDetailTab.value === 'request'
+    ? formattedSelectedReqBody.value
+    : formattedSelectedResBody.value,
+);
+const activeLogEditorLanguage = computed(() => {
+  const detail = upstreamLogSelected.value;
+  if (!detail) return 'plaintext';
+  if (upstreamLogDetailTab.value === 'request') {
+    return isJsonText(detail.reqBodyText) ? 'json' : 'plaintext';
+  }
+  if (detail.stream && upstreamLogResMode.value === 'formatted' && detail.resSummary) {
+    return 'json';
+  }
+  return isJsonText(detail.resBodyText) ? 'json' : 'plaintext';
+});
+
 // 暴露给父组件直接打开助手编辑弹窗
 defineExpose({ openAgentEditor });
 </script>
@@ -1110,7 +1334,7 @@ defineExpose({ openAgentEditor });
             </button>
           </div>
 
-          <div class="body stack">
+          <div class="body stack" :class="{ 'is-log-detail': state.settingsTab === 'upstreamLogs' && upstreamLogSelected }">
             <!-- 1. 上游与模型 -->
             <template v-if="state.settingsTab === 'models'">
               <div class="between section">
@@ -1581,6 +1805,224 @@ defineExpose({ openAgentEditor });
                   </span>
                 </div>
               </div>
+            </template>
+
+            <!-- 6. 上游 AI 访问明细 -->
+            <template v-else-if="state.settingsTab === 'upstreamLogs'">
+              <template v-if="upstreamLogSelected">
+                <div class="between wrap">
+                  <button type="button" class="btn" @click="backToUpstreamLogList">
+                    <Icon name="back" :size="16" />返回列表
+                  </button>
+                  <button type="button" class="btn delete" @click="handleDeleteUpstreamLog(upstreamLogSelected.id)">
+                    <Icon name="trash" :size="16" />删除此条
+                  </button>
+                </div>
+
+                <div class="block">
+                  <div class="stack" style="gap:10px">
+                    <div class="row wrap" style="gap:6px">
+                      <span class="chip orange">{{ logPurposeLabels[upstreamLogSelected.purpose] || upstreamLogSelected.purpose }}</span>
+                      <span class="chip" :class="logStatusChipClass(upstreamLogSelected.status)">
+                        {{ upstreamLogSelected.httpStatus || '-' }} · {{ logStatusLabels[upstreamLogSelected.status] || upstreamLogSelected.status }}
+                      </span>
+                      <span class="chip">{{ upstreamLogSelected.method }}</span>
+                      <span class="chip">{{ upstreamLogSelected.stream ? '流式 SSE' : '非流式' }}</span>
+                      <span v-if="upstreamLogSelected.durationMs != null" class="chip">{{ upstreamLogSelected.durationMs }} ms</span>
+                      <span class="chip">{{ formatLogTime(upstreamLogSelected.createdAt) }}</span>
+                    </div>
+                    <div class="info" style="font-family:Consolas,monospace">{{ upstreamLogSelected.url }}</div>
+                    <div class="chips">
+                      <span v-if="upstreamLogSelected.providerName" class="chip">上游：{{ upstreamLogSelected.providerName }}</span>
+                      <span v-if="upstreamLogSelected.modelId" class="chip">模型：{{ upstreamLogSelected.modelId }}</span>
+                      <span v-if="upstreamLogSelected.responseId" class="chip">响应 ID：{{ upstreamLogSelected.responseId }}</span>
+                      <span class="chip">请求：{{ formatFileSize(upstreamLogSelected.reqSize) }}</span>
+                      <span class="chip">响应：{{ formatFileSize(upstreamLogSelected.resSize) }}</span>
+                      <span v-if="formatLogUsageBrief(upstreamLogSelected.usage)" class="chip">
+                        Token：{{ formatLogUsageBrief(upstreamLogSelected.usage) }}
+                      </span>
+                    </div>
+                    <div v-if="upstreamLogSelected.errorText" class="notice warn">
+                      {{ upstreamLogSelected.errorText }}
+                    </div>
+                  </div>
+                </div>
+
+                <div class="log-editor-card">
+                  <div class="log-editor-bar">
+                    <div class="log-detail-tabs" role="tablist">
+                      <button
+                        type="button"
+                        role="tab"
+                        :aria-selected="upstreamLogDetailTab === 'request' ? 'true' : 'false'"
+                        :class="{ active: upstreamLogDetailTab === 'request' }"
+                        @click="upstreamLogDetailTab = 'request'"
+                      >
+                        请求体
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        :aria-selected="upstreamLogDetailTab === 'response' ? 'true' : 'false'"
+                        :class="{ active: upstreamLogDetailTab === 'response' }"
+                        @click="upstreamLogDetailTab = 'response'"
+                      >
+                        响应体
+                      </button>
+                    </div>
+                    <div class="row wrap" style="gap:8px">
+                      <div v-if="upstreamLogDetailTab === 'response' && upstreamLogSelected.stream" class="mcp-state-tabs">
+                        <button
+                          type="button"
+                          :class="{ active: upstreamLogResMode === 'formatted' }"
+                          @click="upstreamLogResMode = 'formatted'"
+                        >
+                          格式化汇总
+                        </button>
+                        <button
+                          type="button"
+                          :class="{ active: upstreamLogResMode === 'raw' }"
+                          @click="upstreamLogResMode = 'raw'"
+                        >
+                          原始 SSE
+                        </button>
+                      </div>
+                      <button type="button" class="btn" style="min-height:34px;padding:0 10px;font-size:12px" @click="copyValue(activeLogEditorContent)">
+                        <Icon name="copy" :size="15" />复制
+                      </button>
+                    </div>
+                  </div>
+                  <div class="log-editor-pane">
+                    <CodeEditor
+                      :model-value="activeLogEditorContent || ''"
+                      :language="activeLogEditorLanguage"
+                      readonly
+                    />
+                  </div>
+                </div>
+              </template>
+
+              <template v-else>
+                <div class="block">
+                  <div class="stack" style="gap:12px">
+                    <div class="between wrap">
+                      <div>
+                        <b>保留配置</b>
+                        <p class="info">
+                          独立数据库存储完整原始请求与响应（{{ upstreamLogsTotal }} / {{ upstreamLogsMaxCount }} 条，设为 0 关闭记录）
+                        </p>
+                      </div>
+                      <form class="row" style="gap:8px" @submit.prevent="saveUpstreamLogConfig">
+                        <input
+                          v-model="upstreamLogMaxInput"
+                          type="number"
+                          min="0"
+                          :max="upstreamLogsMaxAllowed"
+                          class="input"
+                          style="width:104px;min-height:38px;padding:6px 10px"
+                          aria-label="保留条数"
+                        />
+                        <button type="submit" class="primary" style="min-height:38px" :disabled="upstreamLogSavingConfig">
+                          保存
+                        </button>
+                      </form>
+                    </div>
+
+                    <div class="log-toolbar">
+                      <select v-model="upstreamLogPurpose" class="input log-select" @change="loadUpstreamLogs(false)">
+                        <option value="">全部用途</option>
+                        <option value="chat">主对话</option>
+                        <option value="aux">辅助判定</option>
+                        <option value="models">模型拉取</option>
+                      </select>
+                      <select v-model="upstreamLogStatus" class="input log-select" @change="loadUpstreamLogs(false)">
+                        <option value="">全部状态</option>
+                        <option value="completed">完成</option>
+                        <option value="incomplete">未完成</option>
+                        <option value="failed">失败</option>
+                        <option value="timeout">超时</option>
+                        <option value="aborted">已中止</option>
+                        <option value="error">异常</option>
+                      </select>
+                      <input
+                        v-model="upstreamLogQuery"
+                        type="search"
+                        class="input log-search"
+                        placeholder="搜索模型 / URL / 上游 / 错误"
+                        @keydown.enter="loadUpstreamLogs(false)"
+                      />
+                      <button type="button" class="btn" style="min-height:38px" :disabled="upstreamLogsLoading" @click="loadUpstreamLogs(false)">
+                        刷新
+                      </button>
+                      <template v-if="upstreamLogConfirmClear">
+                        <button type="button" class="destruct" style="min-height:38px" @click="handleClearUpstreamLogs">
+                          确认清空
+                        </button>
+                        <button type="button" class="btn" style="min-height:38px" @click="upstreamLogConfirmClear = false">
+                          取消
+                        </button>
+                      </template>
+                      <button
+                        v-else
+                        type="button"
+                        class="btn delete"
+                        style="min-height:38px"
+                        :disabled="!upstreamLogs.length"
+                        @click="handleClearUpstreamLogs"
+                      >
+                        清空
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="block">
+                  <div v-if="upstreamLogsLoading && !upstreamLogs.length" class="empty">正在加载明细…</div>
+                  <div v-else-if="!upstreamLogs.length" class="empty">暂无上游访问明细</div>
+                  <div
+                    v-for="item in upstreamLogs"
+                    :key="item.id"
+                    class="log-row"
+                    :class="{ 'is-active': upstreamLogLastId === item.id }"
+                    role="button"
+                    tabindex="0"
+                    @click="openUpstreamLogDetail(item)"
+                    @keydown.enter="openUpstreamLogDetail(item)"
+                  >
+                    <div class="between wrap" style="gap:6px">
+                      <div class="row wrap" style="gap:6px;min-width:0">
+                        <span class="chip orange">{{ logPurposeLabels[item.purpose] || item.purpose }}</span>
+                        <b class="ell">{{ item.modelId || item.providerName || item.url }}</b>
+                        <small v-if="item.modelId && item.providerName">{{ item.providerName }}</small>
+                      </div>
+                      <div class="row" style="gap:6px;flex:none">
+                        <span class="chip" :class="logStatusChipClass(item.status)">
+                          {{ item.httpStatus || '-' }} · {{ logStatusLabels[item.status] || item.status }}
+                        </span>
+                        <small v-if="item.durationMs != null">{{ item.durationMs }} ms</small>
+                      </div>
+                    </div>
+                    <div class="between wrap" style="gap:6px;margin-top:5px">
+                      <small class="ell" style="font-family:Consolas,monospace">{{ item.method }} {{ item.url }}</small>
+                      <small style="flex:none">
+                        <template v-if="formatLogUsageBrief(item.usage)">{{ formatLogUsageBrief(item.usage) }} · </template>
+                        {{ formatFileSize(item.reqSize + item.resSize) }} · {{ formatLogTime(item.createdAt) }}
+                      </small>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  v-if="upstreamLogsHasMore"
+                  type="button"
+                  class="btn"
+                  :disabled="upstreamLogsLoading"
+                  @click="loadUpstreamLogs(true)"
+                >
+                  {{ upstreamLogsLoading ? '加载中…' : '加载更多' }}
+                </button>
+                <div v-if="upstreamLogDetailLoading" class="info" style="text-align:center">正在加载详情…</div>
+              </template>
             </template>
           </div>
         </section>

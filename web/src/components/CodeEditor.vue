@@ -6,7 +6,12 @@ const emit = defineEmits(['update:modelValue', 'position', 'save', 'selection'])
 const host = ref(null);
 const fallback = ref(matchMedia('(pointer: coarse)').matches);
 let api, editor, model, original, disposed = false;
-const theme = () => state.theme === 'dark' ? 'vs-dark' : 'vs';
+const theme = () => {
+  const mode = state.theme === 'light' || state.theme === 'dark'
+    ? state.theme
+    : document.documentElement.dataset.theme;
+  return mode === 'light' ? 'litechat-light' : 'litechat-dark';
+};
 function jump() {
   if (!editor || !props.line) return;
   const target = original ? editor.getModifiedEditor() : editor;

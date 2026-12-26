@@ -38,6 +38,9 @@ export const config = {
   // 数据区（非公开目录，严禁作为静态资源暴露）
   dataDir,
   dbPath: path.resolve(process.env.LITECHAT_DB_PATH || path.join(dataDir, 'litechat.sqlite')),
+  upstreamLogsDbPath: path.resolve(
+    process.env.LITECHAT_UPSTREAM_LOGS_DB_PATH || path.join(dataDir, 'upstream_logs.sqlite'),
+  ),
   workspacesDir: path.join(dataDir, 'workspaces'),
   draftsDir: path.join(dataDir, 'drafts'),
   masterKeyPath: path.join(dataDir, '.master.key'),
@@ -84,4 +87,8 @@ export const config = {
   maxToolRounds: 8,
   maxToolResultBytes: 64 * 1024,
   confirmationTtlMs: 10 * 60 * 1000,
+
+  // 上游 AI 访问明细保留条数（0 表示关闭记录）
+  upstreamLogDefaultMaxCount: 200,
+  upstreamLogMaxAllowedCount: 5000,
 };

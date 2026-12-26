@@ -13,8 +13,10 @@ import filesRoutes from './routes/files.js';
 import { attachAccessContext } from './routes/middleware.js';
 import settingsRoutes from './routes/settings.js';
 import shortcutRoutes from './routes/shortcut.js';
+import upstreamLogsRoutes from './routes/upstreamLogs.js';
 import { expirePendingToolCalls } from './services/chat.js';
 import { cleanupExpiredDrafts, migrateAttachments } from './services/files.js';
+import { closeUpstreamLogsDb, initUpstreamLogsDb } from './services/upstreamLogs.js';
 import { migrateWorkspaceLayout } from './services/workspace.js';
 import workspaceRoutes from './routes/workspaces.js';
 import { mcpManager } from './services/mcp.js';
@@ -23,8 +25,10 @@ import { attachWebSocketServer, broadcastWebEvent } from './ws.js';
 /**
  * 构建 Express 应用与共享 HTTP 服务器（支持测试动态绑定临时端口）
  */
-export function createLiteChatServer({ dbPath = null } = {}) {
+export function createLiteChatServer({ dbPath = null, upstreamLogsDbPath = null } = {}) {
   initDb(dbPath);
+  const resolvedLogsDbPath = upstreamLogsDbPath || (dbPath === ':memory:' ? ':memory:' : null);
+  initUpstreamLogsDb(resolvedLogsDbPath);
   migrateAttachments();
   migrateWorkspaceLayout();
 
@@ -84,6 +88,7 @@ export function createLiteChatServer({ dbPath = null } = {}) {
 
   // 业务 API 路由
   app.use('/api/auth', authRoutes);
+  app.use('/api/settings/upstream-logs', upstreamLogsRoutes);
   app.use('/api/settings', settingsRoutes);
   app.use('/api/chats', chatsRoutes);
   app.use('/api/files', filesRoutes);
@@ -170,6 +175,7 @@ export function createLiteChatServer({ dbPath = null } = {}) {
         resolve();
       });
     });
+    closeUpstreamLogsDb();
     closeDb();
   }
 

@@ -613,6 +613,14 @@ async function runAssistantLoop({
         stream,
         signal: controller.signal,
         onDelta: appendText,
+        logMeta: {
+          purpose: 'chat',
+          entry: conversation.source || 'web',
+          conversationId: conversation.id,
+          messageId: assistantMsgId,
+          providerId: modelRow.provider_id,
+          providerName: provider.name || '',
+        },
       });
 
       // 按本轮而非整条消息判断是否收到增量，兼容流式请求返回完整 JSON 的上游。
@@ -1567,6 +1575,12 @@ async function classifySiriConfirmation({ promptText, summary, userAnswer }) {
       tools: [], // 严禁向辅助模型提供任何工具
       stream: false,
       timeoutMs: config.auxTimeoutMs,
+      logMeta: {
+        purpose: 'aux',
+        entry: 'siri',
+        providerId: auxModel.provider_id || '',
+        providerName: auxModel.provider_name || '',
+      },
     });
     const raw = String(resp.text || '').trim();
     const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();

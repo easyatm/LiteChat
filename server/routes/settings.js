@@ -145,16 +145,22 @@ router.post('/providers/fetch-models', async (req, res) => {
     return;
   }
   let apiKeyPlain = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
-  if (!apiKeyPlain && req.body?.providerId) {
+  let providerName = '';
+  if (req.body?.providerId) {
     const existing = getDb()
-      .prepare('SELECT api_key_enc FROM providers WHERE id = ?')
+      .prepare('SELECT name, api_key_enc FROM providers WHERE id = ?')
       .get(String(req.body.providerId));
-    if (existing?.api_key_enc) {
+    if (existing?.name) providerName = existing.name;
+    if (!apiKeyPlain && existing?.api_key_enc) {
       apiKeyPlain = decryptSecret(existing.api_key_enc);
     }
   }
   try {
-    const result = await fetchUpstreamModels(urls.baseUrl, apiKeyPlain);
+    const result = await fetchUpstreamModels(urls.baseUrl, apiKeyPlain, {
+      entry: 'settings',
+      providerId: req.body?.providerId ? String(req.body.providerId) : '',
+      providerName,
+    });
     res.json(result);
   } catch (err) {
     res.status(502).json({ error: err?.message || '拉取模型列表失败，现有配置已保留' });

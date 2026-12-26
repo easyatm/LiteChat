@@ -4,6 +4,16 @@ import { LiteChatSocket } from './ws.js';
 
 // 全局响应式状态管理（单一数据源）
 
+function resolveInitialTheme() {
+  try {
+    const saved = localStorage.getItem('litechat_theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // 忽略存储不可用
+  }
+  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+}
+
 export const state = reactive({
   initialized: false,
   serverUnreachable: false,
@@ -15,7 +25,7 @@ export const state = reactive({
   tokenCreatedAt: null,
   isHttps: false,
 
-  theme: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
+  theme: resolveInitialTheme(),
   online: navigator.onLine,
   wsConnected: false,
   wsDisconnected: false,

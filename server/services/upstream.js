@@ -2,6 +2,7 @@ import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { decryptSecret } from '../security/auth.js';
 import { buildUpstreamUrls } from './urlHelper.js';
+import { headersToObject, recordUpstreamLog } from './upstreamLogs.js';
 
 // OpenAI Responses API 适配器（严格保留路径前缀，绝不自动补 /v1，绝不回退 Chat Completions）
 
@@ -53,32 +54,45 @@ function buildHeaders(provider) {
 /**
  * 向指定上游请求 GET /models 发现模型列表
  */
-export async function fetchUpstreamModels(baseUrl, apiKeyPlain = '') {
+export async function fetchUpstreamModels(baseUrl, apiKeyPlain = '', logMeta = {}) {
   const urls = buildUpstreamUrls(baseUrl);
   if (!urls) {
     throw new Error('上游基础地址格式不正确');
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.modelsFetchTimeoutMs);
+  const startAt = Date.now();
+  const headers = { Accept: 'application/json' };
+  if (apiKeyPlain) {
+    headers.Authorization = `Bearer ${apiKeyPlain}`;
+  }
+  let httpStatus = null;
+  let resHeaders = {};
+  let resBodyText = '';
+  let status = 'completed';
+  let errorText = '';
   try {
-    const headers = { Accept: 'application/json' };
-    if (apiKeyPlain) {
-      headers.Authorization = `Bearer ${apiKeyPlain}`;
-    }
     const res = await fetch(urls.modelsUrl, {
       method: 'GET',
       headers,
       signal: controller.signal,
     });
+    httpStatus = res.status;
+    resHeaders = headersToObject(res.headers);
     const text = await res.text();
+    resBodyText = text;
     if (!res.ok) {
-      throw new Error(sanitizeUpstreamError(res.status, text));
+      status = 'failed';
+      errorText = sanitizeUpstreamError(res.status, text);
+      throw new Error(errorText);
     }
     let data;
     try {
       data = JSON.parse(text);
     } catch {
-      throw new Error('上游 /models 返回的内容不是有效的 JSON');
+      status = 'error';
+      errorText = '上游 /models 返回的内容不是有效的 JSON';
+      throw new Error(errorText);
     }
     const rawList = Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : [];
     const ids = [];
@@ -93,18 +107,43 @@ export async function fetchUpstreamModels(baseUrl, apiKeyPlain = '') {
     return { modelsUrl: urls.modelsUrl, models: ids };
   } catch (err) {
     if (err?.name === 'AbortError') {
-      throw new Error('拉取模型列表超时');
+      status = 'timeout';
+      errorText = '拉取模型列表超时';
+      throw new Error(errorText);
+    }
+    if (!errorText) {
+      status = 'error';
+      errorText = err?.message || '拉取模型列表失败';
     }
     throw err;
   } finally {
     clearTimeout(timer);
+    recordUpstreamLog({
+      createdAt: startAt,
+      durationMs: Date.now() - startAt,
+      purpose: 'models',
+      entry: logMeta.entry || 'settings',
+      providerId: logMeta.providerId || '',
+      providerName: logMeta.providerName || '',
+      modelId: '',
+      stream: false,
+      method: 'GET',
+      url: urls.modelsUrl,
+      httpStatus,
+      status,
+      errorText,
+      reqHeaders: headers,
+      reqBodyText: '',
+      resHeaders,
+      resBodyText,
+    });
   }
 }
 
 /**
- * 将 Response body 按 SSE（data: ...）逐事件解析
+ * 将 Response body 按 SSE（data: ...）逐事件解析，同时保留原始文本片段
  */
-async function consumeSseStream(bodyStream, onEvent) {
+async function consumeSseStream(bodyStream, onEvent, onRawChunk = null) {
   const reader = bodyStream.getReader();
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
@@ -132,7 +171,9 @@ async function consumeSseStream(bodyStream, onEvent) {
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    const chunk = decoder.decode(value, { stream: true });
+    if (onRawChunk && chunk) onRawChunk(chunk);
+    buffer += chunk;
     let lineBreak;
     while ((lineBreak = buffer.indexOf('\n')) !== -1) {
       let line = buffer.slice(0, lineBreak);
@@ -190,6 +231,7 @@ export async function callResponsesApi({
   signal,
   onDelta,
   timeoutMs = config.upstreamTimeoutMs,
+  logMeta = {},
 }) {
   const urls = buildUpstreamUrls(provider?.base_url);
   if (!urls) {
@@ -210,6 +252,15 @@ export async function callResponsesApi({
   if (cleanEffort) {
     body.reasoning = { effort: cleanEffort };
   }
+
+  const reqHeaders = buildHeaders(provider);
+  const reqBodyText = JSON.stringify(body);
+  let resHeaders = {};
+  let resBodyText = '';
+  let httpStatus = null;
+  let logStatus = 'completed';
+  let logErrorText = '';
+  const rawSseChunks = [];
 
   const controller = new AbortController();
   let timedOut = false;
@@ -251,15 +302,20 @@ export async function callResponsesApi({
   try {
     const res = await fetch(urls.responsesUrl, {
       method: 'POST',
-      headers: buildHeaders(provider),
-      body: JSON.stringify(body),
+      headers: reqHeaders,
+      body: reqBodyText,
       signal: controller.signal,
     });
 
+    httpStatus = res.status;
+    resHeaders = headersToObject(res.headers);
     const contentType = String(res.headers.get('content-type') || '').toLowerCase();
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
+      resBodyText = errText;
+      logStatus = 'failed';
       const e = new Error(sanitizeUpstreamError(res.status, errText));
+      logErrorText = e.message;
       e.httpStatus = res.status;
       logger.warn('UPSTREAM', 'Responses 请求返回错误', {
         model: modelId,
@@ -271,67 +327,73 @@ export async function callResponsesApi({
     }
 
     if (stream && contentType.includes('text/event-stream') && res.body) {
-      await consumeSseStream(res.body, (eventType, payload) => {
-        const type = eventType || payload?.type;
-        if (type === 'response.created' || type === 'response.in_progress') {
-          if (payload?.response?.id) responseId = payload.response.id;
-        } else if (type === 'response.output_text.delta') {
-          const delta = typeof payload?.delta === 'string' ? payload.delta : '';
-          if (delta) {
-            text += delta;
-            if (onDelta) onDelta(delta);
-          }
-        } else if (type === 'response.function_call_arguments.delta') {
-          const key = payload?.item_id || payload?.call_id || `idx_${payload?.output_index ?? 0}`;
-          const prev = fcArgsMap.get(key) || '';
-          fcArgsMap.set(key, prev + String(payload?.delta || ''));
-        } else if (type === 'response.function_call_arguments.done') {
-          const key = payload?.item_id || payload?.call_id || `idx_${payload?.output_index ?? 0}`;
-          if (typeof payload?.arguments === 'string') {
-            fcArgsMap.set(key, payload.arguments);
-          }
-        } else if (type === 'response.output_item.done') {
-          const item = payload?.item;
-          if (item && typeof item === 'object') {
-            const idx = payload?.output_index ?? outputItems.length;
-            itemsByIndex.set(idx, item);
-          }
-        } else if (
-          type === 'response.completed' ||
-          type === 'response.incomplete' ||
-          type === 'response.failed'
-        ) {
-          const resp = payload?.response;
-          if (resp) {
-            if (resp.id) responseId = resp.id;
-            // 仅从终态读取 usage，流式增量不参与累加
-            if (resp.usage && typeof resp.usage === 'object') {
-              usage = resp.usage;
+      await consumeSseStream(
+        res.body,
+        (eventType, payload) => {
+          const type = eventType || payload?.type;
+          if (type === 'response.created' || type === 'response.in_progress') {
+            if (payload?.response?.id) responseId = payload.response.id;
+          } else if (type === 'response.output_text.delta') {
+            const delta = typeof payload?.delta === 'string' ? payload.delta : '';
+            if (delta) {
+              text += delta;
+              if (onDelta) onDelta(delta);
             }
-            if (Array.isArray(resp.output)) {
-              itemsByIndex.clear();
-              resp.output.forEach((it, idx) => itemsByIndex.set(idx, it));
+          } else if (type === 'response.function_call_arguments.delta') {
+            const key = payload?.item_id || payload?.call_id || `idx_${payload?.output_index ?? 0}`;
+            const prev = fcArgsMap.get(key) || '';
+            fcArgsMap.set(key, prev + String(payload?.delta || ''));
+          } else if (type === 'response.function_call_arguments.done') {
+            const key = payload?.item_id || payload?.call_id || `idx_${payload?.output_index ?? 0}`;
+            if (typeof payload?.arguments === 'string') {
+              fcArgsMap.set(key, payload.arguments);
             }
-            if (type === 'response.incomplete') {
-              finalStatus = 'incomplete';
-              incompleteReason = resp?.incomplete_details?.reason || '回复未完成';
-            } else if (type === 'response.failed') {
-              finalStatus = 'failed';
-              incompleteReason = resp?.error?.message
-                ? sanitizeUpstreamError(502, JSON.stringify({ error: resp.error }))
-                : '上游生成失败';
-            } else {
-              finalStatus = 'completed';
+          } else if (type === 'response.output_item.done') {
+            const item = payload?.item;
+            if (item && typeof item === 'object') {
+              const idx = payload?.output_index ?? outputItems.length;
+              itemsByIndex.set(idx, item);
             }
+          } else if (
+            type === 'response.completed' ||
+            type === 'response.incomplete' ||
+            type === 'response.failed'
+          ) {
+            const resp = payload?.response;
+            if (resp) {
+              if (resp.id) responseId = resp.id;
+              // 仅从终态读取 usage，流式增量不参与累加
+              if (resp.usage && typeof resp.usage === 'object') {
+                usage = resp.usage;
+              }
+              if (Array.isArray(resp.output)) {
+                itemsByIndex.clear();
+                resp.output.forEach((it, idx) => itemsByIndex.set(idx, it));
+              }
+              if (type === 'response.incomplete') {
+                finalStatus = 'incomplete';
+                incompleteReason = resp?.incomplete_details?.reason || '回复未完成';
+              } else if (type === 'response.failed') {
+                finalStatus = 'failed';
+                incompleteReason = resp?.error?.message
+                  ? sanitizeUpstreamError(502, JSON.stringify({ error: resp.error }))
+                  : '上游生成失败';
+              } else {
+                finalStatus = 'completed';
+              }
+            }
+          } else if (type === 'error') {
+            finalStatus = 'failed';
+            incompleteReason = sanitizeUpstreamError(502, JSON.stringify({ error: payload?.error || payload }));
           }
-        } else if (type === 'error') {
-          finalStatus = 'failed';
-          incompleteReason = sanitizeUpstreamError(502, JSON.stringify({ error: payload?.error || payload }));
-        }
-      });
+        },
+        (chunk) => rawSseChunks.push(chunk),
+      );
+      resBodyText = rawSseChunks.join('');
     } else {
       // 非流式或上游返回完整 JSON 响应
       const jsonText = await res.text();
+      resBodyText = jsonText;
       let data;
       try {
         data = JSON.parse(jsonText);
@@ -396,6 +458,9 @@ export async function callResponsesApi({
       textLen: text.length,
     });
 
+    logStatus = finalStatus;
+    logErrorText = incompleteReason || '';
+
     return {
       responseId,
       outputItems,
@@ -406,8 +471,13 @@ export async function callResponsesApi({
       incompleteReason,
     };
   } catch (err) {
+    if (rawSseChunks.length && !resBodyText) {
+      resBodyText = rawSseChunks.join('');
+    }
     if (err?.name === 'AbortError') {
       if (timedOut) {
+        logStatus = 'timeout';
+        logErrorText = '上游服务响应超时';
         logger.warn('UPSTREAM', 'Responses 请求超时', { model: modelId, ms: Date.now() - startAt });
         const e = new Error('上游服务响应超时');
         e.code = 'TIMEOUT';
@@ -416,6 +486,8 @@ export async function callResponsesApi({
         e.responseId = responseId;
         throw e;
       }
+      logStatus = 'aborted';
+      logErrorText = '已停止生成';
       logger.info('UPSTREAM', 'Responses 请求已停止', { model: modelId, ms: Date.now() - startAt });
       const e = new Error('已停止生成');
       e.code = 'ABORTED';
@@ -423,6 +495,10 @@ export async function callResponsesApi({
       e.usage = usage;
       e.responseId = responseId;
       throw e;
+    }
+    if (!logErrorText) {
+      logStatus = err?.httpStatus ? 'failed' : 'error';
+      logErrorText = err?.message || '上游请求异常';
     }
     if (!err?.httpStatus) {
       logger.error('UPSTREAM', 'Responses 请求异常', {
@@ -438,5 +514,39 @@ export async function callResponsesApi({
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onExternalAbort);
+    recordUpstreamLog({
+      createdAt: startAt,
+      durationMs: Date.now() - startAt,
+      purpose: logMeta.purpose || 'chat',
+      entry: logMeta.entry || 'web',
+      conversationId: logMeta.conversationId || '',
+      messageId: logMeta.messageId || '',
+      providerId: logMeta.providerId || provider?.id || '',
+      providerName: logMeta.providerName || provider?.name || '',
+      modelId,
+      stream,
+      method: 'POST',
+      url: urls.responsesUrl,
+      httpStatus,
+      status: logStatus,
+      errorText: logErrorText,
+      responseId,
+      usage,
+      reqHeaders,
+      reqBodyText,
+      resHeaders,
+      resBodyText,
+      resSummary: stream
+        ? {
+            id: responseId,
+            status: finalStatus,
+            incompleteReason,
+            usage,
+            output: outputItems,
+            text,
+            functionCalls,
+          }
+        : null,
+    });
   }
 }
