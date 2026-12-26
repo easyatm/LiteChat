@@ -1,5 +1,6 @@
 import { reactive, computed } from 'vue';
 import { apiRequest, setCsrfToken, setUnauthorizedHandler } from './api.js';
+import { showConfirm } from './dialog.js';
 import { LiteChatSocket } from './ws.js';
 
 // 全局响应式状态管理（单一数据源）
@@ -184,11 +185,137 @@ export function getAgentAuthorizedTools(agent) {
 }
 
 export function openConfirm({ title, message, confirmText = '确认', danger = false, onConfirm }) {
-  state.confirmDialog = { title, message, confirmText, danger, onConfirm };
+  return showConfirm(message, {
+    title,
+    confirmText,
+    cancelText: '取消',
+    defaultIndex: danger ? 1 : 0,
+    danger,
+  }).then((ok) => {
+    if (ok) onConfirm?.();
+    return ok;
+  });
 }
 
 export function closeConfirm() {
   state.confirmDialog = null;
+}
+
+// ===== 全局 Hash 路由（#） =====
+let syncingHash = false;
+
+export function buildCurrentHash() {
+  if (state.settingsOpen) {
+    return `#/settings/${encodeURIComponent(state.settingsTab || 'models')}`;
+  }
+  if (state.project) {
+    if (state.activeChatId) {
+      return `#/project/${encodeURIComponent(state.project.id)}/chat/${encodeURIComponent(state.activeChatId)}`;
+    }
+    return `#/project/${encodeURIComponent(state.project.id)}`;
+  }
+  if (state.libraryOpen) {
+    return state.libraryScopeConvId
+      ? `#/library/${encodeURIComponent(state.libraryScopeConvId)}`
+      : '#/library';
+  }
+  if (state.activeChatId) {
+    return `#/chat/${encodeURIComponent(state.activeChatId)}`;
+  }
+  if (state.sourceFilter === 'projects') return '#/projects';
+  if (state.sourceFilter === 'siri') return '#/siri';
+  return '#/chat';
+}
+
+export function syncHash(replace = true) {
+  if (!state.authenticated) return;
+  const next = buildCurrentHash();
+  if (location.hash === next) return;
+  syncingHash = true;
+  try {
+    if (replace) history.replaceState(null, '', `${location.pathname}${location.search}${next}`);
+    else history.pushState(null, '', `${location.pathname}${location.search}${next}`);
+  } finally {
+    syncingHash = false;
+  }
+}
+
+export function parseHash(raw = location.hash) {
+  const clean = String(raw || '').replace(/^#\/?/, '').trim();
+  if (!clean) return { type: 'chat', chatId: '' };
+  const parts = clean.split('/').map((s) => {
+    try { return decodeURIComponent(s); } catch { return s; }
+  });
+  if (parts[0] === 'project' && parts[1]) {
+    const chatId = parts[2] === 'chat' && parts[3] ? parts[3] : '';
+    return { type: 'project', projectId: parts[1], chatId };
+  }
+  if (parts[0] === 'settings') {
+    return { type: 'settings', tab: parts[1] || 'models' };
+  }
+  if (parts[0] === 'library') {
+    return { type: 'library', convId: parts[1] || '' };
+  }
+  if (parts[0] === 'projects') {
+    return { type: 'projects' };
+  }
+  if (parts[0] === 'siri') {
+    return { type: 'siri' };
+  }
+  if (parts[0] === 'chat') {
+    return { type: 'chat', chatId: parts[1] || '' };
+  }
+  return { type: 'chat', chatId: '' };
+}
+
+export async function applyHashRoute(raw = location.hash) {
+  if (syncingHash || !state.authenticated) return;
+  const route = parseHash(raw);
+  if (route.type === 'settings') {
+    state.settingsTab = route.tab || 'models';
+    state.settingsOpen = true;
+    return;
+  }
+  state.settingsOpen = false;
+  if (route.type === 'project') {
+    const target = state.projects.find((p) => p.id === route.projectId);
+    if (target) {
+      if (state.project?.id !== target.id) {
+        await switchProject(target, route.chatId);
+      } else if (route.chatId && state.activeChatId !== route.chatId) {
+        await openConversation(route.chatId);
+      }
+      return;
+    }
+  }
+  if (route.type === 'library') {
+    if (state.project) await switchProject(null);
+    state.libraryScopeConvId = route.convId || '';
+    state.libraryOpen = true;
+    state.drawerOpen = false;
+    syncHash(true);
+    return;
+  }
+  state.libraryOpen = false;
+  if (state.project) await switchProject(null);
+  if (route.type === 'projects') {
+    state.sourceFilter = 'projects';
+    syncHash(true);
+    return;
+  }
+  if (route.type === 'siri') {
+    state.sourceFilter = 'siri';
+    syncHash(true);
+    return;
+  }
+  if (route.chatId) {
+    if (state.chats.some((c) => c.id === route.chatId)) {
+      await openConversation(route.chatId);
+      return;
+    }
+  }
+  state.sourceFilter = 'web';
+  syncHash(true);
 }
 
 function draftKey(id) { return id || state.project?.id || 'start'; }
@@ -429,7 +556,7 @@ export async function switchProject(project, chatId = '') {
     previousChat = state.activeChatId;
     previousFilter = state.sourceFilter;
   }
-  if (state.project) sessionStorage.setItem(`chat:${state.project.id}`, state.activeChatId);
+  if (state.project) localStorage.setItem(`litechat_chat:${state.project.id}`, state.activeChatId);
   state.project = project;
   state.libraryOpen = state.searchOpen = state.drawerOpen = false;
   state.fileRequest = null;
@@ -439,10 +566,10 @@ export async function switchProject(project, chatId = '') {
   state.messages = [];
   restoreDraft('');
   syncNewChatSelection();
-  history.replaceState(null, '', project ? `#project/${project.id}` : location.pathname);
-  const target = chatId || (project ? sessionStorage.getItem(`chat:${project.id}`) : previousChat);
+  const target = chatId || (project ? localStorage.getItem(`litechat_chat:${project.id}`) : previousChat);
   if (state.chats.some(chat => chat.id === target)) await openConversation(target);
   if (!project) state.sourceFilter = previousFilter;
+  syncHash(true);
 }
 
 export async function loadWorkspaceData() {
@@ -465,8 +592,8 @@ export async function loadWorkspaceData() {
   state.tokenConfigured = Boolean(settingsRes.security?.tokenConfigured);
   state.tokenCreatedAt = settingsRes.security?.tokenCreatedAt || null;
   state.chats = chatsRes.chats || [];
-  const linked = state.projects.find(project => location.hash === `#project/${project.id}`);
-  if (linked) await switchProject(linked);
+  await applyHashRoute(location.hash);
+  syncHash(true);
 
   // 如果当前打开的会话关联助手被删除，同步更新状态
   if (state.activeChatId) {
@@ -512,6 +639,7 @@ export function startNewChat() {
   state.drawerOpen = false;
   syncNewChatSelection();
   restoreDraft('');
+  syncHash(true);
 }
 
 export async function openConversation(conversationId) {
@@ -535,6 +663,7 @@ export async function openConversation(conversationId) {
     state.selectedModelId = res.conversation.modelId;
     state.selectedReasoningEffort = res.conversation.reasoningEffort || '';
     restoreDraft(res.conversation.id);
+    syncHash(true);
   } catch (err) {
     showToast(err.message || '打开对话失败');
   }
@@ -627,11 +756,17 @@ export function openLibrary({ conversationId = '', fileId = '', version, path, p
   state.libraryReading = Boolean(fileId);
   state.libraryOpen = true;
   state.drawerOpen = false;
+  syncHash(true);
 }
 
 export function closeLibrary() {
   state.libraryOpen = false;
+  syncHash(true);
 }
+
+window.addEventListener('hashchange', () => {
+  applyHashRoute(location.hash).catch(() => {});
+});
 
 // 监听网络在线/离线变化
 window.addEventListener('online', () => {

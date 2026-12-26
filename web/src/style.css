@@ -26,6 +26,8 @@
   --shadow: 0 10px 32px #1429330a, 0 2px 6px #14293306;
   --rail: 274px;
   --width: 780px;
+  --scroll-thumb: rgba(20, 27, 32, 0.22);
+  --scroll-thumb-hover: rgba(20, 27, 32, 0.42);
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
@@ -52,12 +54,162 @@
   --warning-bg: #34291d;
   --wave: #65bcef;
   --shadow: 0 12px 36px #00000029, 0 2px 5px #00000014;
+  --scroll-thumb: rgba(239, 243, 246, 0.22);
+  --scroll-thumb-hover: rgba(239, 243, 246, 0.42);
 }
 * {
   box-sizing: border-box;
+  scrollbar-width: none;
+}
+*::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+.monaco-editor *,
+.monaco-editor *::-webkit-scrollbar {
+  scrollbar-width: auto;
+  display: revert;
+}
+body.lc-scroll-dragging {
+  user-select: none;
+  cursor: default;
+}
+.lc-scroll-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 90;
+}
+.lc-scroll-track {
+  position: fixed;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+.lc-scroll-track.is-visible,
+.lc-scroll-track.is-dragging {
+  opacity: 1;
+  pointer-events: auto;
+}
+.lc-scroll-v {
+  width: 8px;
+}
+.lc-scroll-h {
+  height: 8px;
+}
+.lc-scroll-h.is-slim {
+  height: 4px;
+}
+.lc-scroll-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 999px;
+  background: var(--scroll-thumb);
+  transition: background-color 0.15s ease;
+  will-change: transform;
+}
+.lc-scroll-v .lc-scroll-thumb {
+  width: 6px;
+  left: 1px;
+}
+.lc-scroll-h .lc-scroll-thumb {
+  height: 6px;
+  top: 1px;
+}
+.lc-scroll-h.is-slim .lc-scroll-thumb {
+  height: 3px;
+  top: 0.5px;
+}
+.lc-scroll-track:hover .lc-scroll-thumb,
+.lc-scroll-track.is-dragging .lc-scroll-thumb {
+  background: var(--scroll-thumb-hover);
 }
 html {
-  scrollbar-gutter: stable;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* 全局文本选中规则：UI 控件默认禁止选中（仿桌面窗口），仅允许输入区、编辑器与正文/代码/预览内容选中 */
+input,
+textarea,
+[contenteditable='true'],
+[contenteditable=''],
+.monaco-editor,
+.monaco-editor *,
+.prose,
+.prose *,
+.mine,
+.mine *,
+.codeBox pre,
+.codeBox pre *,
+.callSection pre,
+.callSection pre *,
+.ide-preview,
+.ide-preview *,
+.documentBody,
+.documentBody *,
+.lc-dialog-message,
+.selectable,
+.selectable * {
+  user-select: text;
+  -webkit-user-select: text;
+}
+button,
+button *,
+.msgActions,
+.msgActions *,
+.codeBox .between,
+.codeBox .between *,
+.callTrigger,
+.callTrigger *,
+.callActions,
+.callActions *,
+.lc-global-ctx-backdrop,
+.lc-global-ctx-menu,
+.ctx-menu {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.lc-global-ctx-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+}
+.lc-global-ctx-menu {
+  position: fixed;
+  z-index: 96;
+  min-width: 152px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.lc-global-ctx-menu .ctx-item {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 5px;
+  font-size: 13px;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  text-align: left;
+}
+.lc-global-ctx-menu .ctx-item:hover {
+  background: var(--hover);
+}
+.lc-global-ctx-menu .ctx-item kbd {
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--hint);
 }
 body {
   margin: 0;
@@ -354,12 +506,9 @@ aside {
 }
 #history {
   overflow: auto;
-  scrollbar-gutter: stable;
   flex: 1;
   margin: 0 -6px;
   padding: 0 6px 22px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--edge) transparent;
 }
 .day {
   font-size: 12px;
@@ -562,7 +711,6 @@ main,
 }
 .welcome .stage {
   overflow: auto;
-  scrollbar-gutter: stable both-edges;
 }
 .center {
   width: min(var(--width), calc(100% - 64px));
@@ -611,7 +759,6 @@ main,
   max-height: min(25vh, 226px);
   padding: 2px 6px;
   resize: none;
-  scrollbar-width: thin;
 }
 .welcome textarea {
   min-height: 81px;
@@ -689,6 +836,10 @@ input::placeholder {
   flex: none;
   padding: 14px 12px max(19px, env(safe-area-inset-bottom));
 }
+#dock {
+  padding: 10px 0 max(16px, env(safe-area-inset-bottom));
+  flex: none;
+}
 .welcome :is(#messages, #jump),
 main:not(.welcome) :is(.hero, .suggestions) {
   display: none !important;
@@ -697,8 +848,6 @@ main:not(.welcome) :is(.hero, .suggestions) {
   overflow: auto;
   flex: 1;
   min-height: 0;
-  scrollbar-width: thin;
-  scrollbar-gutter: stable both-edges;
   overscroll-behavior: contain;
   padding: 26px 0 22px;
 }
@@ -1016,7 +1165,6 @@ pre {
   line-height: 1.6;
   max-height: min(40vh, 360px);
   white-space: pre-wrap;
-  scrollbar-width: thin;
 }
 @media (max-width: 540px) {
   .callBody {
@@ -1139,7 +1287,6 @@ dialog[open] {
     0 2px 8px #00000008;
   max-height: min(520px, 85dvh);
   overflow: auto;
-  scrollbar-gutter: stable;
   padding: 6px;
 }
 .menuTitle {
@@ -1301,7 +1448,6 @@ dialog[open] {
 .body {
   padding: 22px;
   overflow: auto;
-  scrollbar-gutter: stable;
   min-height: 0;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
@@ -1495,7 +1641,6 @@ textarea.input {
   padding: 16px 14px 22px;
   border-right: 1px solid var(--line);
   overflow-y: auto;
-  scrollbar-gutter: stable;
 }
 .settingsNav h2 {
   font-size: 20px;
@@ -1816,9 +1961,7 @@ textarea.input {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  scrollbar-gutter: stable;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
   padding: 0 12px max(24px, env(safe-area-inset-bottom));
 }
 #fileTree summary,
@@ -1965,7 +2108,6 @@ textarea.input {
   background: var(--side);
   display: flex;
   overflow: auto;
-  scrollbar-gutter: stable;
 }
 .login-page .brandName {
   justify-content: center;

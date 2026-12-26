@@ -130,8 +130,10 @@ router.get('/:id', (req, res) => {
   res.set('X-Content-Type-Options', 'nosniff');
   if (found.row.is_image) {
     res.set('Content-Type', found.row.mime_type);
+  } else if (found.row.is_binary) {
+    res.set('Content-Type', download ? found.row.mime_type : 'application/octet-stream');
   } else {
-    // 非图片统一按纯文本输出或附件下载，绝不让浏览器执行脚本内容
+    // 非图片/非二进制统一按纯文本输出或附件下载，绝不让浏览器执行脚本内容
     res.set('Content-Type', download ? found.row.mime_type : 'text/plain; charset=utf-8');
   }
   if (download) {

@@ -490,7 +490,7 @@ export function createConversation({
   reasoningEffort = '',
 }) {
   const db = getDb();
-  const id = genId(source === 'siri' ? 'sr' : 'cv');
+  const id = crypto.randomUUID();
   const now = Date.now();
   const cleanTitle = (String(title || '').trim() || '新对话').slice(0, 60);
   const cleanEffort = normalizeReasoningEffort(reasoningEffort || agent.reasoning_effort || '');

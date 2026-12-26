@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { atPath, checkVersion, fail, history, mutate, nodes, one, permissions, snapshot, validPath } from './workspace.js';
+import { atPath, checkVersion, fail, history, isEditableMime, mutate, nodes, one, permissions, snapshot, validPath } from './workspace.js';
 
 const string = { type: 'string' };
 const positive = { type: 'integer', minimum: 1 };
@@ -81,7 +81,7 @@ export function editText(text, changes) {
 function read(node, args) {
   const { entry, filePath } = snapshot(node, args.version);
   const info = { nodeId: node.id, version: entry.id, size: entry.size, mime: entry.mime };
-  if (entry.mime.startsWith('image/')) return info;
+  if (!isEditableMime(entry.mime)) return info;
   const text = fs.readFileSync(filePath, 'utf8');
   const rows = text.split(/\r?\n/);
   const { startLine = 1, lineCount = 200 } = args;
@@ -114,7 +114,7 @@ export function browse(space, name, args) {
       if (path.posix.dirname(node.path) === (args.path || '.')) add(info);
     } else {
       if (path.posix.basename(node.path).includes(args.query)) add({ ...info, match: 'name' });
-      if (node.kind === 'file' && !node.mime.startsWith('image/')) {
+      if (node.kind === 'file' && isEditableMime(node.mime)) {
         const rows = fs.readFileSync(snapshot(node).filePath, 'utf8').split(/\r?\n/);
         for (let index = 0; index < rows.length && matches.length <= 40; index++) {
           const offset = rows[index].indexOf(args.query);
@@ -152,7 +152,7 @@ function perform(chat, name, args, callId, message) {
     const action = { workspace_edit: 'save', workspace_write: 'save', workspace_move: 'move', workspace_delete: 'trash' }[name];
     let content = args.content;
     if (action === 'save') {
-      if (node.kind !== 'file' || node.mime.startsWith('image/')) fail('invalid_format', '仅支持文本');
+      if (node.kind !== 'file' || !isEditableMime(node.mime)) fail('invalid_format', '仅支持文本');
       const prior = one(`SELECT 1 FROM tool_calls WHERE conversation_id=? AND tool_name='workspace_read' AND state='completed'
         AND json_valid(result_text) AND json_extract(result_text,'$.version')=?`, chat.id, node.version);
       if (!prior) fail('read_required', '请先读取当前版本');

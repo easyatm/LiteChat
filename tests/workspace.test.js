@@ -10,7 +10,7 @@ import { config } from '../server/config.js';
 import { createLiteChatServer } from '../server/index.js';
 import { createConversation, handleWebChatSend, handleWebToolConfirm } from '../server/services/chat.js';
 import { archiveDraftsToConversation, migrateAttachments, saveDraftUpload } from '../server/services/files.js';
-import { atPath, byId, disk, findSpaceDirs, formatWorkspacePrefix, history, historyDir, migrateWorkspaceLayout, mutate, nodes, one, run, snapshot, spaceDirName } from '../server/services/workspace.js';
+import { atPath, byId, copyNode, disk, findSpaceDirs, formatWorkspacePrefix, history, historyDir, migrateWorkspaceLayout, mutate, nodes, one, run, snapshot, spaceDirName, uniquePath } from '../server/services/workspace.js';
 import { editText, executeWorkspaceTool, workspaceTools } from '../server/services/workspaceTools.js';
 import { projectPath } from '../web/src/lib/preview.js';
 
@@ -230,4 +230,88 @@ test('迁移旧版 blob_* 文件、无前缀目录与无文件空聊天目录', 
     config.workspacesDir = original;
     fs.rmSync(temp, { recursive: true, force: true });
   }
+});
+
+test('工作台扩展能力：纯 UUID、任意文件类型、数字递增重命名、非空文件夹复制/删除/还原与直传', async context => {
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'litechat-wb-ext-'));
+  const original = { workspacesDir: config.workspacesDir, draftsDir: config.draftsDir, masterKeyPath: config.masterKeyPath };
+  config.workspacesDir = path.join(temp, 'files');
+  config.draftsDir = path.join(temp, 'drafts');
+  config.masterKeyPath = path.join(temp, 'master');
+  const server = createLiteChatServer({ dbPath: ':memory:' });
+  context.after(async () => {
+    await server.shutdown();
+    Object.assign(config, original);
+    fs.rmSync(temp, { recursive: true, force: true });
+  });
+  await new Promise(resolve => server.httpServer.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.httpServer.address().port}`;
+  const headers = { 'X-LiteChat-Request': '1', 'Content-Type': 'application/json', Origin: base };
+
+  // 创建项目应返回无前缀纯 UUID
+  const projRes = await fetch(`${base}/api/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'ext-demo' }) });
+  assert.equal(projRes.status, 200);
+  const proj = await projRes.json();
+  assert.match(proj.id, UUID_RE);
+
+  // 创建网页与 Siri 会话应返回无前缀纯 UUID
+  run(`INSERT INTO providers(id,name,base_url,created_at,updated_at) VALUES('p','t','http://127.0.0.1:9',1,1)`);
+  run(`INSERT INTO models(id,provider_id,model_id,display_name,supports_tools,created_at) VALUES('m','p','d','d',1,1)`);
+  run(`INSERT INTO agents(id,name,prompt,provider_id,model_id,web_policy,workspace_permission,created_at,updated_at) VALUES('a','助手','t','p','d','auto','write',1,1)`);
+  const agent = one('SELECT * FROM agents');
+  const webChat = createConversation({ source: 'web', agent, providerId: 'p', modelId: 'd', title: '网页' });
+  const siriChat = createConversation({ source: 'siri', agent, providerId: 'p', modelId: 'd', title: 'Siri' });
+  assert.match(webChat.id, UUID_RE);
+  assert.match(siriChat.id, UUID_RE);
+
+  // 支持创建任意扩展名、无扩展名、空文件及二进制文件
+  mutate(proj.id, { action: 'create', path: 'script.py', content: 'print(1)\n' });
+  mutate(proj.id, { action: 'create', path: 'Makefile', content: 'all:\n' });
+  mutate(proj.id, { action: 'create', path: 'empty.xyz', content: '' });
+  const binNode = mutate(proj.id, { action: 'create', path: 'data.bin', bytes: Buffer.from([0x00, 0x01, 0x02, 0xff]) });
+  assert.equal(binNode.mime, 'application/octet-stream');
+
+  // 直传任意类型文件并自动创建目录链 + 同名数字递增重命名
+  const form1 = new FormData();
+  form1.append('file', new Blob([new Uint8Array([0, 2, 4, 6])]), 'raw.custom');
+  form1.append('path', 'dropDir/sub/raw.custom');
+  const up1 = await (await fetch(`${base}/api/workspaces/${proj.id}/upload`, {
+    method: 'POST', headers: { 'X-LiteChat-Request': '1', Origin: base }, body: form1,
+  })).json();
+  assert.equal(up1.path, 'dropDir/sub/raw.custom');
+
+  const form2 = new FormData();
+  form2.append('file', new Blob(['hello']), 'raw.custom');
+  form2.append('path', 'dropDir/sub/raw.custom');
+  const up2 = await (await fetch(`${base}/api/workspaces/${proj.id}/upload`, {
+    method: 'POST', headers: { 'X-LiteChat-Request': '1', Origin: base }, body: form2,
+  })).json();
+  assert.equal(up2.path, 'dropDir/sub/raw (2).custom');
+  assert.equal(uniquePath(proj.id, 'dropDir/sub/raw (2).custom'), 'dropDir/sub/raw (3).custom');
+
+  // 复制非空文件夹到同级（自动重命名为 dropDir (2)）
+  const dropDir = atPath(proj.id, 'dropDir');
+  const copied = copyNode(proj.id, dropDir.id, '');
+  assert.equal(copied.path, 'dropDir (2)');
+  assert.ok(atPath(proj.id, 'dropDir (2)/sub/raw.custom'));
+  assert.ok(atPath(proj.id, 'dropDir (2)/sub/raw (2).custom'));
+
+  // 不允许将文件夹复制到自身子目录
+  assert.throws(() => copyNode(proj.id, dropDir.id, 'dropDir/sub'), /自身/);
+
+  // 递归删除非空文件夹并还原
+  const trashRes = await fetch(`${base}/api/workspaces/${proj.id}/nodes/${copied.id}`, {
+    method: 'DELETE', headers, body: JSON.stringify({ expectedVersion: copied.version, recursive: true }),
+  });
+  assert.equal(trashRes.status, 200);
+  const trashed = await trashRes.json();
+  assert.equal(trashed.deleted, 1);
+  assert.equal(atPath(proj.id, 'dropDir (2)/sub/raw.custom'), undefined);
+
+  const restoreRes = await fetch(`${base}/api/workspaces/${proj.id}/nodes/${copied.id}/restore`, {
+    method: 'POST', headers, body: JSON.stringify({ expectedVersion: trashed.version }),
+  });
+  assert.equal(restoreRes.status, 200);
+  assert.ok(atPath(proj.id, 'dropDir (2)/sub/raw.custom'));
 });

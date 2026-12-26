@@ -1,6 +1,7 @@
 <script setup>
 import { ref, watch } from 'vue';
 import { apiRequest } from '../lib/api.js';
+import { showConfirm } from '../lib/dialog.js';
 import { state, switchProject, showToast } from '../lib/store.js';
 import Icon from './Icon.vue';
 const project = state.projectDialog;
@@ -51,7 +52,11 @@ async function remove() {
   try {
     if (state.dirtyPaths.length) throw new Error('请先处理未保存文件');
     const info = await apiRequest(url);
-    if (!confirm(`永久删除「${info.name}」及 ${info.chats} 个聊天、${info.files} 个文件（含回收站）和全部版本？`)) return;
+    const ok = await showConfirm(
+      `永久删除「${info.name}」及 ${info.chats} 个聊天、${info.files} 个文件（含回收站）和全部版本？`,
+      { title: '删除项目', confirmText: '删除', cancelText: '取消', defaultIndex: 1, danger: true },
+    );
+    if (!ok) return;
     await apiRequest(url, { method: 'DELETE' });
     state.projects = state.projects.filter(item => item.id !== project.id);
     if (state.project?.id === project.id) await switchProject(null);

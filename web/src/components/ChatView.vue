@@ -1049,8 +1049,6 @@ watch(() => state.selectedAgentId, () => { state.templateVersion = ''; });
       </div>
     </div>
 
-    <footer class="note">AI 可能会犯错，请核实重要信息。</footer>
-
     <!-- 助手选择菜单 -->
     <PopMenu
       v-if="agentMenuRect"

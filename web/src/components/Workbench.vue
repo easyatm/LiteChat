@@ -1,22 +1,101 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { apiRequest } from '../lib/api.js';
-import { openConversation, startNewChat, state } from '../lib/store.js';
+import { showConfirm } from '../lib/dialog.js';
+import { getFileIcon } from '../lib/fileIcons.js';
+import { openConversation, showToast, startNewChat, state } from '../lib/store.js';
 import { fileUrl, svgImage } from '../lib/preview.js';
 import { parseMarkdownBlocks, tryParseSimpleCsv } from '../lib/markdown.js';
 import { formatFileSize } from '../lib/format.js';
-import { useWorkbench, dirty, image, ext, language, labels, warn } from '../lib/workbench.js';
+import {
+  useWorkbench,
+  binary,
+  canPreview,
+  collectDroppedEntries,
+  dirty,
+  image,
+  ext,
+  language,
+  labels,
+  warn,
+} from '../lib/workbench.js';
 import Icon from './Icon.vue';
 import CodeEditor from './CodeEditor.vue';
 import PathInput from './PathInput.vue';
 import './workspace.css';
 
-const { project,spaces,space,current,readonly,tree,tabs,active,selected,expanded,search,trash,timeline,diff,mode,page,frame,runtimeError,layout,prefix,visible,
-  display,focus,getHistory,open,save,closeTab,leave,choose,create,modify,compare,revert,resolveConflict,attach,runPage } = useWorkbench();
+const {
+  project, spaces, space, current, readonly, tree, tabs, active, selected, expanded, search, trash, timeline, diff, mode, page, frame, runtimeError, clipboard, layout, prefix, visible,
+  display, focus, pinTab, getHistory, open, refresh, save, closeTab, leave, choose, create, uploadBatch, modify, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
+} = useWorkbench();
+
 const picker = ref(null);
-const editing = ref(null);
+const explorerEl = ref(null);
+const treeScrollEl = ref(null);
+const editing = ref(null); // { kind, node, content, parent, initial }
 const searchBox = ref(null);
 const searching = ref(false);
+const uploadBaseDir = ref('');
+
+// 右键菜单状态（无 menuTitle；支持再次右键直接切换并重定位，不弹出浏览器原生菜单）
+const ctxMenu = ref(null); // { x, y, node, kind: 'file'|'dir'|'bg'|'trash' }
+const ctxMenuEl = ref(null);
+
+// 拖拽状态
+const dragOverBg = ref(false);
+const dragOverDirId = ref('');
+
+// 图片查看器缩放状态（默认原始大小 100%）
+const imgScale = ref(1);
+const imgFit = ref(false);
+const imgNatural = ref({ width: 0, height: 0 });
+const imgStageEl = ref(null);
+
+watch(() => active.value?.id, () => {
+  imgScale.value = 1;
+  imgFit.value = false;
+  imgNatural.value = { width: 0, height: 0 };
+});
+
+function onImageLoad(event) {
+  const el = event.target;
+  imgNatural.value = { width: el.naturalWidth || 0, height: el.naturalHeight || 0 };
+}
+
+function zoomImage(delta) {
+  imgFit.value = false;
+  const next = Math.max(0.1, Math.min(8, Math.round((imgScale.value + delta) * 100) / 100));
+  imgScale.value = next;
+}
+
+function resetImageActual() {
+  imgFit.value = false;
+  imgScale.value = 1;
+}
+
+function toggleImageFit() {
+  imgFit.value = !imgFit.value;
+}
+
+function onImageWheel(event) {
+  if (!event.ctrlKey && !event.metaKey) return;
+  event.preventDefault();
+  zoomImage(event.deltaY < 0 ? 0.15 : -0.15);
+}
+
+const imageStyle = computed(() => {
+  if (imgFit.value) return { maxWidth: '100%', maxHeight: '100%', width: 'auto', height: 'auto', objectFit: 'contain' };
+  if (imgNatural.value.width > 0) {
+    return {
+      width: `${Math.round(imgNatural.value.width * imgScale.value)}px`,
+      height: `${Math.round(imgNatural.value.height * imgScale.value)}px`,
+      maxWidth: 'none',
+      maxHeight: 'none',
+    };
+  }
+  return { maxWidth: 'none', maxHeight: 'none' };
+});
+
 const rows = computed(() => {
   const edit = editing.value;
   if (!edit || edit.node) return visible.value;
@@ -26,31 +105,61 @@ const rows = computed(() => {
   items.splice(index + 1, 0, { id: 'draft', path: edit.initial, kind: edit.kind, depth });
   return items;
 });
-function begin(kind, node = null, content = '') {
+
+function rowIcon(node) {
+  return getFileIcon(node, node.kind === 'dir' && expanded.has(node.path));
+}
+
+function tabIcon(tab) {
+  return getFileIcon(tab, false);
+}
+
+function begin(kind, node = null, content = '', customParent = null) {
   layout.left = true;
   layout.view = 'files';
   trash.value = false;
-  if (!node) {
+  let parent = '';
+  if (node) {
+    const slash = node.path.lastIndexOf('/');
+    parent = slash >= 0 ? node.path.slice(0, slash) : '';
+  } else {
     search.value = '';
-    if (prefix.value) expanded.add(selected.value.path);
+    parent = customParent !== null ? customParent : prefix.value.slice(0, -1);
+    if (parent) expanded.add(parent);
   }
-  editing.value = { kind, node, content, parent: prefix.value.slice(0,-1), initial: node ? node.path : '' };
+  const baseName = node ? node.path.split('/').pop() : '';
+  editing.value = { kind, node, content, parent, initial: baseName };
 }
-async function commitPath(name) {
+
+async function commitPath(inputName) {
+  const cleanName = String(inputName || '').trim();
   const { node, kind, content, parent } = editing.value;
-  if (node) await modify(node, 'move', name);
-  else await create(kind, parent ? `${parent}/${name}` : name, content);
+  if (node) {
+    const targetPath = parent ? `${parent}/${cleanName}` : cleanName;
+    if (targetPath !== node.path) await modify(node, 'move', targetPath);
+  } else {
+    const targetPath = parent ? `${parent}/${cleanName}` : cleanName;
+    await create(kind, targetPath, content);
+  }
 }
+
 function toggleSearch(show) {
   searching.value = show;
   if (!show) search.value = '';
   else nextTick(() => searchBox.value?.select());
 }
+
 watch(() => state.fileRequest, request => { if (request?.search) toggleSearch(true); });
-watch([space, trash], () => { editing.value = null; toggleSearch(false); });
+watch([space, trash], () => {
+  editing.value = null;
+  ctxMenu.value = null;
+  toggleSearch(false);
+});
+
 const hits = ref([]);
 const nextHit = ref(null);
-watch([search,space,trash], () => { hits.value = []; nextHit.value = null; });
+watch([search, space, trash], () => { hits.value = []; nextHit.value = null; });
+
 async function searchText(cursor = 0) {
   const query = search.value;
   const id = space.value;
@@ -60,6 +169,7 @@ async function searchText(cursor = 0) {
   hits.value = cursor ? hits.value.concat(result.items) : result.items;
   nextHit.value = result.cursor;
 }
+
 const rendered = computed(() => {
   const text = active.value?.text || '';
   if (mode.value !== 'preview') return {};
@@ -68,165 +178,849 @@ const rendered = computed(() => {
   if (ext(active.value) === 'svg') return { url: svgImage(text) };
   try { return { text: JSON.stringify(JSON.parse(text), null, 2) }; } catch { return { text }; }
 });
+
 async function removeChat() {
-  if (!confirm('删除当前聊天及消息？项目文件和时间线将保留。')) return;
+  const ok = await showConfirm('删除当前聊天及消息？项目文件和时间线将保留。', {
+    title: '删除聊天',
+    confirmText: '删除',
+    cancelText: '取消',
+    defaultIndex: 1,
+    danger: true,
+  });
+  if (!ok) return;
   const id = state.activeChatId;
-  await apiRequest(`/api/chats/${id}`, { method:'DELETE' });
+  await apiRequest(`/api/chats/${id}`, { method: 'DELETE' });
   state.chats = state.chats.filter(chat => chat.id !== id);
-  startNewChat(); delete state.draftsMap[id];
+  startNewChat();
+  delete state.draftsMap[id];
 }
+
 function resize(event, side) {
   const handle = event.currentTarget;
   handle.setPointerCapture(event.pointerId);
   handle.onpointermove = move => {
-    if (side === 'left') layout.explorer = Math.max(190,Math.min(innerWidth*0.32,move.clientX));
-    else layout.assistant = Math.max(300,Math.min(innerWidth*0.48,innerWidth-move.clientX));
+    if (side === 'left') layout.explorer = Math.max(190, Math.min(innerWidth * 0.34, move.clientX));
+    else if (side === 'right') layout.assistant = Math.max(300, Math.min(innerWidth * 0.48, innerWidth - move.clientX));
+    else if (side === 'timeline') {
+      const box = explorerEl.value?.getBoundingClientRect();
+      if (!box) return;
+      const next = Math.round(box.bottom - move.clientY);
+      layout.timelineHeight = Math.max(80, Math.min(Math.round(box.height * 0.72), next));
+    }
   };
   handle.onlostpointercapture = () => { handle.onpointermove = null; };
 }
-function upload(event) {
-  const file = event.target.files[0];
-  if (file) create('file',prefix.value + file.name,'',file).catch(warn);
-  event.target.value = '';
+
+function formatShortTime(ts) {
+  const d = new Date(ts);
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+
+function triggerUpload(targetDir = '') {
+  uploadBaseDir.value = targetDir;
+  picker.value?.click();
+}
+
+async function upload(event) {
+  const files = [...(event.target.files || [])];
+  event.target.value = '';
+  if (!files.length) return;
+  try {
+    await uploadBatch({ files: files.map(file => ({ file, relativePath: file.name })) }, uploadBaseDir.value || prefix.value.slice(0, -1));
+  } catch (err) {
+    warn(err);
+  } finally {
+    uploadBaseDir.value = '';
+  }
+}
+
 async function locate(entry) {
   if (!project.value) await leave();
   await openConversation(entry.conversation);
-  layout.view='ai'; layout.right=true;
+  layout.view = 'ai';
+  layout.right = true;
   document.getElementById(entry.message)?.scrollIntoView();
 }
+
 function inspect(original) {
-  diff.value = { original, modified:active.value.text };
+  diff.value = { original, modified: active.value.text };
   display('diff');
 }
+
+// ===== 文件树单击预览 / 双击正式打开 =====
+function onRowClick(node) {
+  if (node.id === 'draft') return;
+  if (node.kind === 'dir') {
+    open(node).catch(warn);
+  } else {
+    selected.value = node;
+    open(node, undefined, undefined, { preview: true }).catch(warn);
+  }
+}
+
+function onRowDblClick(node) {
+  if (node.id === 'draft' || node.kind === 'dir') return;
+  open(node, undefined, undefined, { preview: false }).catch(warn);
+}
+
+// ===== 右键菜单（支持在菜单已打开时再次右键无缝切换目标） =====
+function positionContextMenu(x, y) {
+  ctxMenu.value = { ...ctxMenu.value, x, y };
+  nextTick(() => {
+    const el = ctxMenuEl.value;
+    if (!el || !ctxMenu.value) return;
+    const w = el.offsetWidth || 190;
+    const h = el.offsetHeight || 200;
+    const nextX = Math.max(6, Math.min(window.innerWidth - w - 6, x));
+    const nextY = Math.max(6, Math.min(window.innerHeight - h - 6, y));
+    if (ctxMenu.value.x !== nextX || ctxMenu.value.y !== nextY) {
+      ctxMenu.value.x = nextX;
+      ctxMenu.value.y = nextY;
+    }
+  });
+}
+
+function openContextMenu(event, node = null) {
+  if (!space.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (node?.id === 'draft') return;
+  if (node) selected.value = node;
+  const kind = trash.value ? 'trash' : node ? (node.kind === 'dir' ? 'dir' : 'file') : 'bg';
+  ctxMenu.value = { x: event.clientX, y: event.clientY, node: node || null, kind };
+  positionContextMenu(event.clientX, event.clientY);
+}
+
+function onBackdropContextMenu(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  const prev = ctxMenu.value;
+  ctxMenu.value = null;
+  // 查找光标下方的真实元素，如果仍在文件树内则直接为新目标弹出右键菜单
+  nextTick(() => {
+    const target = document.elementFromPoint(event.clientX, event.clientY);
+    if (!target || !treeScrollEl.value?.contains(target)) {
+      if (prev && explorerEl.value?.contains(target)) {
+        openContextMenu(event, null);
+      }
+      return;
+    }
+    const rowEl = target.closest?.('[data-node-id]');
+    if (rowEl) {
+      const nodeId = rowEl.getAttribute('data-node-id');
+      const node = tree.value.find(item => item.id === nodeId) || null;
+      openContextMenu(event, node);
+    } else {
+      openContextMenu(event, null);
+    }
+  });
+}
+
+function closeContextMenu() {
+  ctxMenu.value = null;
+}
+
+function ctxTargetDir() {
+  if (ctxMenu.value?.node?.kind === 'dir') return ctxMenu.value.node.path;
+  if (ctxMenu.value?.node) {
+    const slash = ctxMenu.value.node.path.lastIndexOf('/');
+    return slash >= 0 ? ctxMenu.value.node.path.slice(0, slash) : '';
+  }
+  return '';
+}
+
+function handleCtxAction(action) {
+  const menu = ctxMenu.value;
+  const node = menu?.node;
+  const targetDir = ctxTargetDir();
+  ctxMenu.value = null;
+  if (!space.value) return;
+  switch (action) {
+    case 'open':
+      if (node) open(node, undefined, undefined, { preview: false }).catch(warn);
+      break;
+    case 'preview':
+      if (node) open(node, undefined, undefined, { preview: true, mode: 'preview' }).catch(warn);
+      break;
+    case 'newFile':
+      begin('file', null, '', targetDir);
+      break;
+    case 'newDir':
+      begin('dir', null, '', targetDir);
+      break;
+    case 'upload':
+      triggerUpload(targetDir);
+      break;
+    case 'copy':
+      if (node) clipboard.value = { mode: 'copy', node };
+      break;
+    case 'cut':
+      if (node) clipboard.value = { mode: 'cut', node };
+      break;
+    case 'paste':
+      pasteInto(targetDir).catch(warn);
+      break;
+    case 'rename':
+      if (node) begin(node.kind, node);
+      break;
+    case 'trash':
+      if (node) trashWithConfirm(node).catch(warn);
+      break;
+    case 'restore':
+      if (node) modify(node, 'restore').catch(warn);
+      break;
+    case 'attach':
+      if (node) {
+        open(node, undefined, undefined, { preview: false }).then(() => {
+          if (active.value?.id === node.id) attach(active.value);
+        }).catch(warn);
+      }
+      break;
+    case 'download':
+      if (node) {
+        const a = document.createElement('a');
+        a.href = fileUrl(node) + '&download=1';
+        a.download = node.path.split('/').pop();
+        a.click();
+      }
+      break;
+    case 'setUploadDir':
+      if (node?.kind === 'dir') {
+        state.directory = state.directory === node.path ? '' : node.path;
+        showToast(state.directory ? `已设为聊天上传目录：${node.path}` : '已取消聊天上传目录');
+      }
+      break;
+    case 'refresh':
+      refresh().catch(warn);
+      break;
+    case 'search':
+      toggleSearch(true);
+      break;
+    case 'toggleTrash':
+      trash.value = !trash.value;
+      selected.value = null;
+      break;
+  }
+}
+
+// ===== 文件树键盘快捷键 =====
+function handleTreeKeydown(event) {
+  if (editing.value || event.target.closest('input, textarea, select')) return;
+  if (!space.value) return;
+  const list = visible.value;
+  const idx = selected.value ? list.findIndex(item => item.id === selected.value.id) : -1;
+  const node = idx >= 0 ? list[idx] : null;
+  const mod = event.ctrlKey || event.metaKey;
+
+  if (event.key === 'Escape') {
+    if (ctxMenu.value) {
+      event.preventDefault();
+      ctxMenu.value = null;
+    } else if (clipboard.value?.mode === 'cut') {
+      clipboard.value = null;
+    }
+    return;
+  }
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    const next = list[Math.min(list.length - 1, idx + 1)];
+    if (next) selected.value = next;
+    return;
+  }
+  if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    const prev = list[Math.max(0, idx <= 0 ? 0 : idx - 1)];
+    if (prev) selected.value = prev;
+    return;
+  }
+  if (event.key === 'ArrowRight' && node?.kind === 'dir' && !trash.value) {
+    event.preventDefault();
+    if (!expanded.has(node.path)) expanded.add(node.path);
+    else if (list[idx + 1]?.path.startsWith(node.path + '/')) selected.value = list[idx + 1];
+    return;
+  }
+  if (event.key === 'ArrowLeft' && node && !trash.value) {
+    event.preventDefault();
+    if (node.kind === 'dir' && expanded.has(node.path)) {
+      expanded.delete(node.path);
+    } else {
+      const slash = node.path.lastIndexOf('/');
+      if (slash >= 0) {
+        const parentPath = node.path.slice(0, slash);
+        const parentNode = list.find(item => item.path === parentPath);
+        if (parentNode) selected.value = parentNode;
+      }
+    }
+    return;
+  }
+  if (event.key === 'Enter' && node) {
+    event.preventDefault();
+    open(node, undefined, undefined, { preview: false }).catch(warn);
+    return;
+  }
+  if (event.key === 'F2' && node && !readonly.value && !trash.value) {
+    event.preventDefault();
+    begin(node.kind, node);
+    return;
+  }
+  if (event.key === 'Delete' && node && !readonly.value && !trash.value) {
+    event.preventDefault();
+    trashWithConfirm(node).catch(warn);
+    return;
+  }
+  if (mod && event.key.toLowerCase() === 'c' && node && !trash.value) {
+    event.preventDefault();
+    clipboard.value = { mode: 'copy', node };
+    showToast('已复制');
+    return;
+  }
+  if (mod && event.key.toLowerCase() === 'x' && node && !readonly.value && !trash.value) {
+    event.preventDefault();
+    clipboard.value = { mode: 'cut', node };
+    showToast('已剪切');
+    return;
+  }
+}
+
+// ===== 剪贴板粘贴文件（支持截图/外部文件，重名自动递增） =====
+async function handlePaste(event) {
+  if (!space.value || readonly.value || trash.value) return;
+  if (event.target.closest('input, textarea, select, .monaco-editor')) return;
+  const items = [...(event.clipboardData?.items || [])];
+  const files = items
+    .filter(item => item.kind === 'file')
+    .map(item => item.getAsFile())
+    .filter(Boolean);
+  if (files.length) {
+    event.preventDefault();
+    try {
+      const targetDir = prefix.value.slice(0, -1);
+      await uploadBatch({ files: files.map(file => ({ file, relativePath: file.name || 'paste.bin' })) }, targetDir);
+    } catch (err) {
+      warn(err);
+    }
+    return;
+  }
+  if (clipboard.value) {
+    event.preventDefault();
+    pasteInto(prefix.value.slice(0, -1)).catch(warn);
+  }
+}
+
+// ===== 拖拽上传（外部文件 & 非空文件夹）以及内部移动 =====
+const INTERNAL_DRAG_TYPE = 'application/x-litechat-node';
+
+function onRowDragStart(event, node) {
+  if (readonly.value || trash.value || node.id === 'draft') {
+    event.preventDefault();
+    return;
+  }
+  event.dataTransfer.setData(INTERNAL_DRAG_TYPE, node.id);
+  event.dataTransfer.effectAllowed = 'move';
+}
+
+function onTreeDragOver(event) {
+  if (readonly.value || trash.value || !space.value) return;
+  event.preventDefault();
+  dragOverBg.value = true;
+}
+
+function onTreeDragLeave(event) {
+  if (!treeScrollEl.value?.contains(event.relatedTarget)) {
+    dragOverBg.value = false;
+    dragOverDirId.value = '';
+  }
+}
+
+function onRowDragOver(event, node) {
+  if (readonly.value || trash.value) return;
+  if (node.kind !== 'dir') return;
+  event.preventDefault();
+  event.stopPropagation();
+  dragOverDirId.value = node.id;
+  dragOverBg.value = false;
+}
+
+async function handleDrop(event, targetDirNode = null) {
+  dragOverBg.value = false;
+  dragOverDirId.value = '';
+  if (readonly.value || trash.value || !space.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+
+  const targetDir = targetDirNode?.kind === 'dir' ? targetDirNode.path : '';
+  const internalId = event.dataTransfer?.getData(INTERNAL_DRAG_TYPE);
+  if (internalId) {
+    const source = tree.value.find(item => item.id === internalId && !item.deleted);
+    if (!source) return;
+    const baseName = source.path.split('/').pop();
+    const dest = targetDir ? `${targetDir}/${baseName}` : baseName;
+    if (dest === source.path) return;
+    try {
+      await modify(source, 'move', dest);
+      if (targetDir) expanded.add(targetDir);
+    } catch (err) {
+      warn(err);
+    }
+    return;
+  }
+
+  try {
+    const dropped = await collectDroppedEntries(event.dataTransfer);
+    if (!dropped.files.length && !dropped.dirs.length) return;
+    await uploadBatch(dropped, targetDir);
+  } catch (err) {
+    warn(err);
+  }
+}
+
+function handleGlobalKeydown(event) {
+  if (event.key === 'Escape' && ctxMenu.value) {
+    ctxMenu.value = null;
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleGlobalKeydown);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown);
+});
 </script>
 
 <template>
-  <section class="ide" :data-view="layout.view">
-    <div class="ide-bar">
-      <button class="ico" title="返回 LiteChat" aria-label="返回 LiteChat" @click="leave().catch(warn)"><Icon name="back" /></button>
-      <button class="ico wide-only" title="文件侧栏" @click="layout.left=!layout.left"><Icon name="panel" /></button>
-      <strong class="ell">{{ project?.name || current?.name || '资料空间' }}</strong>
-      <span class="ell muted grow wide-only">{{ active?.path }}</span>
-      <div class="compact-tabs" v-if="space"><button v-for="(title,key) in (project?{files:'文件',edit:'编辑',ai:'AI'}:{files:'文件',edit:'编辑'})" :key="key" :class="{chosen:layout.view===key}" @click="layout.view=key;layout.left=layout.right=true">{{ title }}</button></div>
-      <button v-if="project" class="ico" title="项目设置" @click="state.projectDialog=project"><Icon name="settings" /></button>
-      <button v-if="project" class="ico wide-only" title="AI 面板" @click="layout.right=!layout.right"><Icon name="chat" /></button>
-    </div>
+  <section class="ide" :data-view="layout.view" @paste="handlePaste">
     <div class="ide-body">
-      <div v-if="layout.left" class="explorer" :style="{width:layout.explorer+'px'}">
-        <div v-if="!project" class="ide-bar"><select class="input" :value="space" @change="choose($event.target.value).catch(warn); $event.target.value=space"><option value="">全部资料空间</option><option v-for="item in spaces" :key="item.id" :value="item.id">{{ item.name }}</option></select></div>
+      <!-- 仿 VS Code 左侧纵向图标工具栏（仅保留：返回、文件树） -->
+      <nav class="activity-bar" aria-label="工作台工具栏">
+        <button class="activity-btn" title="返回 LiteChat" aria-label="返回 LiteChat" @click="leave().catch(warn)">
+          <Icon name="back" :size="26" />
+        </button>
+        <button
+          class="activity-btn"
+          :class="{ active: layout.left }"
+          title="文件树"
+          aria-label="切换文件树"
+          :aria-pressed="layout.left"
+          @click="layout.left = !layout.left; if (layout.left) layout.view = 'files'"
+        >
+          <Icon name="files" :size="26" />
+        </button>
+      </nav>
+
+      <div
+        v-if="layout.left"
+        ref="explorerEl"
+        class="explorer"
+        tabindex="0"
+        :style="{ width: layout.explorer + 'px' }"
+        @keydown="handleTreeKeydown"
+      >
+        <div class="explorer-head">
+          <strong class="ell grow">{{ trash ? '回收站' : (project?.name || current?.name || '资料空间') }}</strong>
+          <button v-if="trash" class="ico" title="返回目录" aria-label="返回目录" @click="trash = false; selected = null"><Icon name="back" :size="16" /></button>
+          <button v-if="project" class="ico" title="项目设置" aria-label="项目设置" @click="state.projectDialog = project"><Icon name="settings" :size="16" /></button>
+        </div>
+
+        <div v-if="!project" class="explorer-space-select">
+          <select class="input" :value="space" @change="choose($event.target.value).catch(warn); $event.target.value = space">
+            <option value="">全部资料空间</option>
+            <option v-for="item in spaces" :key="item.id" :value="item.id">{{ item.name }}</option>
+          </select>
+        </div>
+
         <template v-if="space">
-          <div class="ide-bar tree-tools">
-            <button class="ico" title="搜索文件" aria-label="搜索文件" :aria-expanded="searching" :class="{chosen:searching}" @click="toggleSearch(!searching)"><Icon name="search" /></button>
-            <span v-if="trash" class="grow">回收站</span>
-            <template v-if="!readonly && !trash">
-              <button class="ico" title="新建文件" @click="begin('file')"><Icon name="edit" /></button>
-              <button class="ico" title="新建目录" @click="begin('dir')"><Icon name="folder" /></button>
-              <button class="ico" title="上传文件" @click="picker.click()"><Icon name="up" /></button>
-              <input hidden type="file" ref="picker" @change="upload" />
-            </template>
-            <button class="ico" :title="trash?'返回目录':'回收站'" @click="trash=!trash;selected=null"><Icon :name="trash?'back':'trash'" /></button>
-          </div>
-          <div v-if="searching" class="ide-bar" @keydown.esc.stop="toggleSearch(false)">
+          <input hidden multiple type="file" ref="picker" @change="upload" />
+
+          <div v-if="searching" class="explorer-search" @keydown.esc.stop="toggleSearch(false)">
             <input id="fileSearch" ref="searchBox" v-model="search" class="input" type="search" placeholder="搜索文件或路径" @keydown.enter="!trash && searchText().catch(warn)" />
-            <button v-if="!trash" class="ico" title="搜索正文" @click="searchText().catch(warn)"><Icon name="arrow" /></button>
-            <button class="ico" title="关闭搜索" @click="toggleSearch(false)"><Icon name="close" /></button>
+            <button v-if="!trash" class="ico" title="搜索正文" @click="searchText().catch(warn)"><Icon name="arrow" :size="15" /></button>
+            <button class="ico" title="关闭搜索" @click="toggleSearch(false)"><Icon name="close" :size="15" /></button>
           </div>
+
           <div v-if="hits.length" class="search-hits">
-            <button v-for="hit in hits" :key="hit.nodeId+':'+hit.line" class="ell" @click="open(tree.find(node=>node.id===hit.nodeId),hit.version,hit.line).then(()=>display('edit')).catch(warn)">{{ hit.path }} {{ hit.line ? `:${hit.line} ${hit.excerpt}` : '' }}</button>
+            <button
+              v-for="hit in hits"
+              :key="hit.nodeId + ':' + hit.line"
+              class="ell"
+              @click="open(tree.find(node => node.id === hit.nodeId), hit.version, hit.line, { preview: false }).then(() => display('edit')).catch(warn)"
+            >{{ hit.path }} {{ hit.line ? `:${hit.line} ${hit.excerpt}` : '' }}</button>
             <button v-if="nextHit" @click="searchText(nextHit).catch(warn)">更多结果</button>
           </div>
-          <div class="tree-scroll" @click.self="selected=null">
-            <div v-for="node in rows" :key="node.id" class="tree-row" :class="{chosen:selected?.id===node.id}" :style="!search.trim() && !trash && (node.depth || 0) > 4 ? { minWidth: `${(node.depth || 0) * 14 + 160}px` } : undefined">
-              <PathInput v-if="editing && editing.kind!=='trash' && (editing.node?.id || 'draft')===node.id" :key="editing.kind+':'+(editing.node?.id||editing.parent)" :initial="editing.initial" :kind="editing.kind" :style="!editing.node && (node.depth || 0) > 0 ? { paddingLeft: `${(node.depth || 0) * 14}px` } : undefined" :submit="commitPath" @done="editing=null" @cancel="editing=null" />
-              <template v-else-if="editing?.kind==='trash' && editing.node.id===node.id">
-                <span class="ell grow">移入回收站：{{ node.path }}</span>
-                <button class="ico" title="确认移入回收站" @click="modify(node,'trash').then(()=>editing=null).catch(warn)"><Icon name="check" /></button>
-                <button class="ico" title="取消" @click="editing=null"><Icon name="close" /></button>
-              </template>
-              <template v-else>
-              <button class="tree-name" :title="node.path" :style="{paddingLeft:`${search.trim()||trash?6:6+(node.depth ?? node.path.split('/').length-1)*14}px`}" @click="open(node).catch(warn)">
-                <Icon :name="node.kind==='dir'?(expanded.has(node.path)?'chev':'right'):image(node)?'image':ext(node)==='md'?'book':'code'" :size="16" />
-                <span class="ell">{{ search.trim()||trash?node.path:node.path.split('/').pop() }}</span>
-              </button>
-              <template v-if="!readonly">
-                <button v-if="trash" class="ico" title="恢复" @click="modify(node,'restore').catch(warn)"><Icon name="retry" /></button>
-                <template v-else><button class="ico" title="移动或重命名" @click="begin(node.kind,node)"><Icon name="pen" /></button><button class="ico" title="移入回收站" @click="begin('trash',node)"><Icon name="trash" /></button></template>
-              </template>
-              </template>
+
+          <div
+            ref="treeScrollEl"
+            class="tree-scroll"
+            :class="{ 'is-drop-target': dragOverBg }"
+            @click.self="selected = null"
+            @contextmenu.self="openContextMenu($event, null)"
+            @dragover="onTreeDragOver"
+            @dragleave="onTreeDragLeave"
+            @drop="handleDrop($event, null)"
+          >
+            <div
+              v-for="node in rows"
+              :key="node.id"
+              :data-node-id="node.id"
+              class="tree-row"
+              :class="{
+                chosen: selected?.id === node.id,
+                'is-cut': clipboard?.mode === 'cut' && clipboard?.node?.id === node.id,
+                'is-drop-dir': dragOverDirId === node.id,
+              }"
+              :draggable="node.id !== 'draft' && !readonly && !trash && !editing"
+              @click="onRowClick(node)"
+              @dblclick="onRowDblClick(node)"
+              @contextmenu="openContextMenu($event, node)"
+              @dragstart="onRowDragStart($event, node)"
+              @dragover="onRowDragOver($event, node)"
+              @drop="handleDrop($event, node)"
+            >
+              <span
+                class="tree-entry"
+                :style="{ paddingLeft: `${search.trim() || trash ? 6 : 6 + (node.depth ?? 0) * 14}px` }"
+                :title="node.path"
+              >
+                <span class="tree-chev">
+                  <Icon
+                    v-if="node.kind === 'dir' && !search.trim() && !trash"
+                    :name="expanded.has(node.path) ? 'chev' : 'right'"
+                    :size="13"
+                  />
+                </span>
+                <Icon
+                  class="tree-file-icon"
+                  :name="rowIcon(node).icon"
+                  :size="16"
+                  :style="rowIcon(node).color ? { color: rowIcon(node).color } : undefined"
+                />
+                <PathInput
+                  v-if="editing && (editing.node?.id || 'draft') === node.id"
+                  :key="editing.kind + ':' + (editing.node?.id || editing.parent)"
+                  :initial="editing.initial"
+                  :kind="editing.kind"
+                  :inline="true"
+                  :submit="commitPath"
+                  @done="editing = null"
+                  @cancel="editing = null"
+                />
+                <span v-else class="ell tree-label">{{ search.trim() || trash ? node.path : node.path.split('/').pop() }}</span>
+              </span>
+              <button
+                v-if="trash && !readonly && node.id !== 'draft'"
+                class="ico tree-restore-btn"
+                title="恢复"
+                @click.stop="modify(node, 'restore').catch(warn)"
+              ><Icon name="retry" :size="14" /></button>
             </div>
-            <p class="empty" v-if="!rows.length">{{ search?'未找到文件':trash?'回收站为空':'空目录' }}</p>
+            <p class="empty" v-if="!rows.length" @contextmenu="openContextMenu($event, null)">{{ search ? '未找到文件' : trash ? '回收站为空' : '空目录' }}</p>
           </div>
-          <button v-if="prefix && !readonly" class="ell" @click="state.directory=state.directory===selected.path?'':selected.path">{{ state.directory===selected.path?'取消上传目录':'聊天上传到 '+prefix }}</button>
-          <div v-if="active" class="timeline">
-            <div class="ide-bar"><Icon name="clock" :size="15" /><b>时间线</b><span class="ell muted">{{ active.path }}</span></div>
-            <div v-for="(entry,index) in timeline" :key="entry.version" class="tree-row">
-              <button class="tree-name" :title="entry.path" @click="compare(entry,entry.version===active.version?timeline[index+1]:null).catch(warn)"><span class="ell">{{ labels[entry.action] }} · {{ entry.actor }}<br/><small>{{ new Date(entry.created).toLocaleString() }}</small></span></button>
-              <button v-if="entry.conversation" title="定位原消息" class="ico" @click="locate(entry).catch(warn)"><Icon name="chat" /></button>
+
+          <button v-if="prefix && !readonly" class="ell upload-dir-bar" @click="state.directory = state.directory === selected.path ? '' : selected.path">
+            {{ state.directory === selected.path ? '取消上传目录' : '聊天上传到 ' + prefix }}
+          </button>
+
+          <div
+            v-if="active"
+            class="timeline"
+            :class="{ 'is-collapsed': !layout.timelineOpen }"
+            :style="layout.timelineOpen ? { height: layout.timelineHeight + 'px' } : undefined"
+          >
+            <div v-if="layout.timelineOpen" class="timeline-grip" @pointerdown="resize($event, 'timeline')"></div>
+            <button
+              type="button"
+              class="timeline-head"
+              :aria-expanded="layout.timelineOpen"
+              @click="layout.timelineOpen = !layout.timelineOpen"
+            >
+              <Icon :name="layout.timelineOpen ? 'chev' : 'right'" :size="13" />
+              <b>时间线</b>
+              <span class="ell muted grow">{{ active.path }}</span>
+            </button>
+            <div v-if="layout.timelineOpen" class="timeline-scroll">
+              <div
+                v-for="(entry, index) in timeline"
+                :key="entry.version"
+                class="timeline-row"
+                :title="`${labels[entry.action] || entry.action} · ${entry.actor} · ${new Date(entry.created).toLocaleString()} · ${entry.path}`"
+                @click="compare(entry, entry.version === active.version ? timeline[index + 1] : null).catch(warn)"
+              >
+                <span class="timeline-text ell grow">
+                  <span>{{ labels[entry.action] || entry.action }} · {{ entry.actor }}</span>
+                  <span class="timeline-time">{{ formatShortTime(entry.created) }}</span>
+                </span>
+                <button v-if="entry.conversation" title="定位原消息" class="ico timeline-locate" @click.stop="locate(entry).catch(warn)"><Icon name="chat" :size="13" /></button>
+              </div>
+              <button v-if="timeline.length && timeline.length % 50 === 0" class="timeline-more" @click="getHistory(true).catch(warn)">更早记录</button>
+              <p v-if="!timeline.length" class="timeline-empty">暂无记录</p>
             </div>
-            <button v-if="timeline.length && timeline.length%50===0" @click="getHistory(true).catch(warn)">更早记录</button>
           </div>
         </template>
-        <div v-else class="tree-scroll"><button v-for="item in spaces" :key="item.id" class="tree-name" @click="choose(item.id).catch(warn)"><Icon :name="item.project?'folder':'chat'" /><span class="ell">{{ item.name }}</span></button><p v-if="!spaces.length" class="empty">暂无资料空间</p></div>
-        <div class="ide-grip" @pointerdown="resize($event,'left')"></div>
-      </div>
-      <div class="editor-area">
-        <div class="file-tabs" v-if="tabs.length"><div v-for="tab in tabs" :key="tab.id" :class="{chosen:active===tab}"><button class="ell" :title="tab.path" @click="focus(tab)">{{ dirty(tab)?'● ':'' }}{{ tab.path.split('/').pop() }}</button><button class="ico" title="关闭文件" @click="closeTab(tab).catch(warn)"><Icon name="close" :size="14" /></button></div></div>
-        <div v-if="active" class="ide-bar tools-bar">
-          <button class="ico" title="时间线" @click="layout.left=true;layout.view='files'"><Icon name="clock" /></button>
-          <button v-if="!image(active)" class="ico" title="编辑源码" @click="display('edit')"><Icon name="code" /></button>
-          <button v-if="['svg','md','csv','json'].includes(ext(active))" class="ico" title="预览" @click="display('preview')"><Icon name="eye" /></button>
-          <button v-if="ext(active)==='html' && !readonly && !active.deleted" class="btn" @click="runPage().catch(warn)"><Icon name="zap" :size="15" />{{ page?'重载':'运行' }}</button>
-          <button v-if="page" class="ico" title="停止" @click="display('edit')"><Icon name="stop" /></button>
-          <span class="grow"></span>
-          <button v-if="!readonly && !active.deleted && (project || space===state.activeChatId)" class="ico" :title="active.selection?'引用选区':'附加到聊天'" @click="attach(active)"><Icon name="attach" /></button>
-          <a class="ico" :href="fileUrl(active)+'&download=1'" title="下载"><Icon name="download" /></a>
-          <button v-if="!readonly && !active.deleted && !image(active)" class="btn" :disabled="!dirty(active)||active.saving||!!active.conflict" @click="save(active).catch(warn)"><Icon name="check" :size="15" />保存</button>
+
+        <div v-else class="tree-scroll">
+          <div v-for="item in spaces" :key="item.id" class="tree-row" @click="choose(item.id).catch(warn)">
+            <span class="tree-entry"><Icon :name="item.project ? 'folderClosed' : 'chat'" :size="16" /><span class="ell tree-label">{{ item.name }}</span></span>
+          </div>
+          <p v-if="!spaces.length" class="empty">暂无资料空间</p>
         </div>
+
+        <div class="ide-grip" @pointerdown="resize($event, 'left')"></div>
+      </div>
+
+      <div class="editor-area">
+        <!-- 顶部标签栏与右侧集成工具栏（含图片缩放工具图标按钮） -->
+        <div class="editor-header" v-if="tabs.length">
+          <div class="file-tabs">
+            <div
+              v-for="tab in tabs"
+              :key="tab.id"
+              class="file-tab"
+              :class="{ chosen: active === tab, 'is-preview': tab.preview }"
+              :title="tab.path"
+              @click="focus(tab)"
+              @dblclick.stop="closeTab(tab).catch(warn)"
+              @mousedown.middle.prevent
+              @auxclick.middle.prevent="closeTab(tab).catch(warn)"
+            >
+              <Icon
+                class="tab-icon"
+                :name="tabIcon(tab).icon"
+                :size="14"
+                :style="tabIcon(tab).color ? { color: tabIcon(tab).color } : undefined"
+              />
+              <span class="tab-label ell">{{ tab.path.split('/').pop() }}</span>
+              <span v-if="dirty(tab)" class="tab-dirty" aria-label="未保存">●</span>
+              <button
+                class="tab-close"
+                title="关闭文件"
+                aria-label="关闭文件"
+                @click.stop="closeTab(tab).catch(warn)"
+                @dblclick.stop
+              ><Icon name="close" :size="13" /></button>
+            </div>
+          </div>
+
+          <div v-if="active" class="tab-tools">
+            <!-- 图片查看器工具按钮（纯图标，悬浮显示文字） -->
+            <template v-if="image(active)">
+              <button class="ico" title="缩小" aria-label="缩小" @click="zoomImage(-0.2)"><Icon name="zoomOut" :size="16" /></button>
+              <span class="zoom-label">{{ imgFit ? '适应' : Math.round(imgScale * 100) + '%' }}</span>
+              <button class="ico" title="放大" aria-label="放大" @click="zoomImage(0.2)"><Icon name="zoomIn" :size="16" /></button>
+              <button class="ico" :class="{ chosen: !imgFit && imgScale === 1 }" title="原始大小 (100%)" aria-label="原始大小" @click="resetImageActual"><Icon name="actualSize" :size="16" /></button>
+              <button class="ico" :class="{ chosen: imgFit }" title="适应窗口" aria-label="适应窗口" @click="toggleImageFit"><Icon name="fitScreen" :size="16" /></button>
+            </template>
+
+            <!-- 源码 / 预览 单按钮切换 -->
+            <template v-else-if="canPreview(active)">
+              <button
+                v-if="mode === 'preview'"
+                class="ico"
+                title="编辑源码"
+                aria-label="编辑源码"
+                @click="display('edit')"
+              ><Icon name="code" :size="16" /></button>
+              <button
+                v-else
+                class="ico"
+                title="预览"
+                aria-label="预览"
+                @click="display('preview')"
+              ><Icon name="eye" :size="16" /></button>
+            </template>
+
+            <template v-if="ext(active) === 'html' && !readonly && !active.deleted">
+              <button class="ico" :title="page ? '重载' : '运行'" :aria-label="page ? '重载' : '运行'" @click="runPage().catch(warn)"><Icon name="zap" :size="16" /></button>
+              <button v-if="page" class="ico" title="停止" aria-label="停止" @click="display('edit')"><Icon name="stop" :size="16" /></button>
+            </template>
+
+            <button
+              v-if="!readonly && !active.deleted && (project || space === state.activeChatId)"
+              class="ico"
+              :title="active.selection ? '引用选区' : '附加到聊天'"
+              :aria-label="active.selection ? '引用选区' : '附加到聊天'"
+              @click="attach(active)"
+            ><Icon name="attach" :size="16" /></button>
+
+            <a class="ico" :href="fileUrl(active) + '&download=1'" title="下载" aria-label="下载"><Icon name="download" :size="16" /></a>
+          </div>
+        </div>
+
         <div v-if="active?.conflict" class="ide-bar wrap notice warn">外部已修改
           <button @click="inspect(active.conflict.text)">最新与本地</button>
           <button @click="inspect(active.base)">基线与本地</button>
           <button v-if="!active.conflict.deleted" @click="resolveConflict(false)">以最新为基线手工合并</button>
-          <button @click="resolveConflict(true)">放弃本地</button><button @click="begin('file',null,active.text)">另存为</button>
+          <button @click="resolveConflict(true)">放弃本地</button>
+          <button @click="begin('file', null, active.text)">另存为</button>
         </div>
+
         <div class="editor-pane">
           <template v-for="tab in tabs" :key="tab.id">
-            <CodeEditor v-if="!image(tab)" v-show="tab===active && mode==='edit'" v-model="tab.text" :language="language(tab)" :line="tab.line" :readonly="readonly || !!tab.deleted" @position="tab.position=$event" @selection="tab.selection=$event" @save="save(tab).catch(warn)" />
+            <CodeEditor
+              v-if="!image(tab) && !binary(tab)"
+              v-show="tab === active && mode === 'edit'"
+              v-model="tab.text"
+              :language="language(tab)"
+              :line="tab.line"
+              :readonly="readonly || !!tab.deleted"
+              @position="tab.position = $event"
+              @selection="tab.selection = $event"
+              @save="save(tab).catch(warn)"
+            />
           </template>
-          <div v-if="mode==='diff' && diff" class="comparison">
+
+          <div v-if="mode === 'diff' && diff" class="comparison">
             <div class="ide-bar wrap">
               <button class="ico" title="关闭对比" @click="display('edit')"><Icon name="back" /></button>
               <template v-if="diff.before">
-                <select :value="diff.before.version" @change="compare(timeline.find(entry=>entry.version===$event.target.value),diff.after).catch(warn)"><option v-for="entry in timeline" :key="entry.version" :value="entry.version">{{ entry.path }} · {{ entry.seq }}</option></select>
-                <span>与</span><select :value="diff.after.version" @change="compare(diff.before,timeline.find(entry=>entry.version===$event.target.value)).catch(warn)"><option v-for="entry in timeline" :key="entry.version" :value="entry.version">{{ entry.seq }} · {{ labels[entry.action] }}</option></select>
-                <button v-if="!readonly&&!active.deleted" class="btn" @click="revert().catch(warn)">还原左侧版本</button>
+                <select :value="diff.before.version" @change="compare(timeline.find(entry => entry.version === $event.target.value), diff.after).catch(warn)">
+                  <option v-for="entry in timeline" :key="entry.version" :value="entry.version">{{ entry.path }} · {{ entry.seq }}</option>
+                </select>
+                <span>与</span>
+                <select :value="diff.after.version" @change="compare(diff.before, timeline.find(entry => entry.version === $event.target.value)).catch(warn)">
+                  <option v-for="entry in timeline" :key="entry.version" :value="entry.version">{{ entry.seq }} · {{ labels[entry.action] || entry.action }}</option>
+                </select>
+                <button v-if="!readonly && !active.deleted" class="btn" @click="revert().catch(warn)">还原左侧版本</button>
               </template>
               <b v-else>变更对比</b>
             </div>
-            <div v-if="diff.before && image(diff.before)" class="image-diff"><img :src="fileUrl(diff.before)" /><img :src="fileUrl(diff.after)" /></div>
+            <div v-if="diff.before && image(diff.before)" class="image-diff">
+              <img :src="fileUrl(diff.before)" />
+              <img :src="fileUrl(diff.after)" />
+            </div>
             <CodeEditor v-else :model-value="diff.modified" :compare="diff.original" :language="language(active)" readonly />
           </div>
+
           <template v-else-if="active">
-            <img v-if="image(active)" class="workspace-image" :src="fileUrl(active)" :alt="active.path" />
-            <div v-else-if="mode==='preview'" class="ide-preview">
-              <template v-if="rendered.blocks"><template v-for="(block,index) in rendered.blocks" :key="index"><pre v-if="block.code!=null">{{ block.code }}</pre><div v-else v-html="block.html"></div></template></template>
-              <table v-else-if="rendered.rows"><tr v-for="(row,index) in rendered.rows" :key="index"><td v-for="(cell,col) in row" :key="col">{{ cell }}</td></tr></table>
-              <img v-else-if="rendered.url" class="workspace-image" :src="rendered.url" />
+            <div v-if="image(active)" ref="imgStageEl" class="image-stage" @wheel="onImageWheel">
+              <img
+                class="workspace-image"
+                :style="imageStyle"
+                :src="fileUrl(active)"
+                :alt="active.path"
+                @load="onImageLoad"
+              />
+            </div>
+            <div v-else-if="binary(active)" class="ide-empty">
+              <Icon :name="tabIcon(active).icon" :size="42" :style="tabIcon(active).color ? { color: tabIcon(active).color } : undefined" />
+              <strong>{{ active.path.split('/').pop() }}</strong>
+              <span class="muted">二进制文件（{{ formatFileSize(active.size) }}），不支持文本编辑</span>
+              <a class="btn" :href="fileUrl(active) + '&download=1'"><Icon name="download" :size="16" />下载文件</a>
+            </div>
+            <div v-else-if="mode === 'preview'" class="ide-preview">
+              <template v-if="rendered.blocks">
+                <template v-for="(block, index) in rendered.blocks" :key="index">
+                  <pre v-if="block.code != null">{{ block.code }}</pre>
+                  <div v-else v-html="block.html"></div>
+                </template>
+              </template>
+              <table v-else-if="rendered.rows">
+                <tr v-for="(row, index) in rendered.rows" :key="index">
+                  <td v-for="(cell, col) in row" :key="col">{{ cell }}</td>
+                </tr>
+              </table>
+              <div v-else-if="rendered.url" class="image-stage">
+                <img class="workspace-image" :src="rendered.url" />
+              </div>
               <pre v-else>{{ rendered.text || active.text }}</pre>
             </div>
-            <template v-else-if="mode==='run'"><p class="error" v-if="runtimeError">{{ runtimeError }}</p><iframe ref="frame" sandbox="allow-scripts allow-forms allow-popups allow-downloads allow-modals allow-presentation allow-pointer-lock" referrerpolicy="no-referrer" :srcdoc="page" title="运行预览"></iframe></template>
+            <template v-else-if="mode === 'run'">
+              <p class="error" v-if="runtimeError">{{ runtimeError }}</p>
+              <iframe
+                ref="frame"
+                sandbox="allow-scripts allow-forms allow-popups allow-downloads allow-modals allow-presentation allow-pointer-lock"
+                referrerpolicy="no-referrer"
+                :srcdoc="page"
+                title="运行预览"
+              ></iframe>
+            </template>
           </template>
-          <div v-else class="ide-empty"><Icon name="code" :size="42" /><strong>{{ project?.name || current?.name || '资料空间' }}</strong><button v-if="space && !readonly" class="btn" @click="begin('file')"><Icon name="plus" />新建文件</button></div>
+
+          <div v-else class="ide-empty">
+            <Icon name="code" :size="42" />
+            <strong>{{ project?.name || current?.name || '资料空间' }}</strong>
+            <button v-if="space && !readonly" class="btn" @click="begin('file')"><Icon name="plus" />新建文件</button>
+          </div>
         </div>
-        <div v-if="active" class="ide-status"><span class="ell grow">{{ active.deleted?'回收站':active.conflict?'冲突':dirty(active)?'未保存':'已保存' }} · {{ formatFileSize(active.size) }}</span><span v-if="!image(active)">行 {{ active.position.lineNumber }} 列 {{ active.position.column }} · {{ language(active) }} · UTF-8 · {{ active.text.includes('\r\n')?'CRLF':'LF' }}</span></div>
+
+        <div v-if="active" class="ide-status">
+          <span class="ell grow">{{ active.deleted ? '回收站' : active.conflict ? '冲突' : dirty(active) ? '未保存' : '已保存' }} · {{ formatFileSize(active.size) }}<template v-if="image(active) && imgNatural.width"> · {{ imgNatural.width }}×{{ imgNatural.height }}</template></span>
+          <span v-if="!image(active) && !binary(active)">行 {{ active.position.lineNumber }} 列 {{ active.position.column }} · {{ language(active) }} · UTF-8 · {{ active.text.includes('\r\n') ? 'CRLF' : 'LF' }}</span>
+        </div>
       </div>
-      <div v-if="project" v-show="layout.right" class="ide-ai" :style="{width:layout.assistant+'px'}">
-        <div class="ide-grip" @pointerdown="resize($event,'right')"></div>
-        <div class="ide-bar"><select class="input grow" aria-label="项目聊天" :value="state.activeChatId" @change="openConversation($event.target.value)"><option value="" disabled>新聊天</option><option v-for="chat in state.chats" :key="chat.id" :value="chat.id">{{ chat.title }}</option></select>
-          <button class="ico" title="新建项目聊天" @click="startNewChat"><Icon name="plus" /></button><button v-if="state.activeChatId" class="ico" title="删除聊天" @click="removeChat().catch(warn)"><Icon name="trash" /></button>
+
+      <div v-if="project" v-show="layout.right" class="ide-ai" :style="{ width: layout.assistant + 'px' }">
+        <div class="ide-grip" @pointerdown="resize($event, 'right')"></div>
+        <div class="ide-bar">
+          <select class="input grow" aria-label="项目聊天" :value="state.activeChatId" @change="openConversation($event.target.value)">
+            <option value="" disabled>新聊天</option>
+            <option v-for="chat in state.chats" :key="chat.id" :value="chat.id">{{ chat.title }}</option>
+          </select>
+          <button class="ico" title="新建项目聊天" @click="startNewChat"><Icon name="plus" /></button>
+          <button v-if="state.activeChatId" class="ico" title="删除聊天" @click="removeChat().catch(warn)"><Icon name="trash" /></button>
         </div>
         <slot />
       </div>
     </div>
+
+    <!-- 自定义文件树右键菜单（无 menuTitle，支持再次右键重定位） -->
+    <Teleport to="body">
+      <div
+        v-if="ctxMenu"
+        class="ctx-backdrop"
+        @click="closeContextMenu"
+        @contextmenu="onBackdropContextMenu"
+      >
+        <div
+          ref="ctxMenuEl"
+          class="ctx-menu"
+          role="menu"
+          :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
+          @click.stop
+          @contextmenu.prevent.stop
+        >
+          <template v-if="ctxMenu.kind === 'trash'">
+            <button v-if="!readonly && ctxMenu.node" class="ctx-item" @click="handleCtxAction('restore')"><span>恢复</span></button>
+            <div v-if="!readonly && ctxMenu.node" class="ctx-sep"></div>
+            <button class="ctx-item" @click="handleCtxAction('toggleTrash')"><span>返回目录</span></button>
+          </template>
+          <template v-else-if="ctxMenu.kind === 'file'">
+            <button class="ctx-item" @click="handleCtxAction('open')"><span>打开</span><kbd>Enter</kbd></button>
+            <button v-if="canPreview(ctxMenu.node)" class="ctx-item" @click="handleCtxAction('preview')"><span>预览</span></button>
+            <button v-if="!readonly && (project || space === state.activeChatId)" class="ctx-item" @click="handleCtxAction('attach')"><span>附加到聊天</span></button>
+            <button class="ctx-item" @click="handleCtxAction('download')"><span>下载</span></button>
+            <div class="ctx-sep"></div>
+            <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('copy')"><span>复制</span><kbd>Ctrl+C</kbd></button>
+            <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('cut')"><span>剪切</span><kbd>Ctrl+X</kbd></button>
+            <div v-if="!readonly" class="ctx-sep"></div>
+            <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('rename')"><span>重命名</span><kbd>F2</kbd></button>
+            <button v-if="!readonly" class="ctx-item is-danger" @click="handleCtxAction('trash')"><span>移入回收站</span><kbd>Delete</kbd></button>
+          </template>
+          <template v-else-if="ctxMenu.kind === 'dir'">
+            <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('newFile')"><span>新建文件</span></button>
+            <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('newDir')"><span>新建文件夹</span></button>
+            <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('upload')"><span>上传文件</span></button>
+            <button v-if="!readonly && clipboard" class="ctx-item" @click="handleCtxAction('paste')"><span>粘贴</span><kbd>Ctrl+V</kbd></button>
+            <div v-if="!readonly" class="ctx-sep"></div>
+            <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('setUploadDir')"><span>{{ state.directory === ctxMenu.node?.path ? '取消上传目录' : '设为聊天上传目录' }}</span></button>
+            <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('copy')"><span>复制</span><kbd>Ctrl+C</kbd></button>
+            <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('cut')"><span>剪切</span><kbd>Ctrl+X</kbd></button>
+            <div v-if="!readonly" class="ctx-sep"></div>
+            <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('rename')"><span>重命名</span><kbd>F2</kbd></button>
+            <button v-if="!readonly" class="ctx-item is-danger" @click="handleCtxAction('trash')"><span>删除文件夹</span><kbd>Delete</kbd></button>
+          </template>
+          <template v-else>
+            <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('newFile')"><span>新建文件</span></button>
+            <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('newDir')"><span>新建文件夹</span></button>
+            <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('upload')"><span>上传文件</span></button>
+            <button v-if="!readonly && clipboard" class="ctx-item" @click="handleCtxAction('paste')"><span>粘贴</span><kbd>Ctrl+V</kbd></button>
+            <div class="ctx-sep"></div>
+            <button class="ctx-item" @click="handleCtxAction('search')"><span>搜索文件</span><kbd>Ctrl+K</kbd></button>
+            <button class="ctx-item" @click="handleCtxAction('toggleTrash')"><span>回收站</span></button>
+            <button class="ctx-item" @click="handleCtxAction('refresh')"><span>刷新</span></button>
+          </template>
+        </div>
+      </div>
+    </Teleport>
   </section>
 </template>

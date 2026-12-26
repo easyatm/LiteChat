@@ -1,6 +1,7 @@
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ChatView from './components/ChatView.vue';
+import AppDialog from './components/AppDialog.vue';
 import FileWorkspace from './components/Workbench.vue';
 import Icon from './components/Icon.vue';
 import LoginView from './components/LoginView.vue';
@@ -13,9 +14,9 @@ import { formatFileSize } from './lib/format.js';
 import { brandLogoSvg } from './lib/icons.js';
 import {
   bootstrapApp,
-  closeConfirm,
   showToast,
   state,
+  syncHash,
 } from './lib/store.js';
 
 const settingsRef = ref(null);
@@ -93,6 +94,14 @@ function handleGlobalKeydown(e) {
 watch(() => state.draftPreview, () => {
   openDraftTextIfNeeded();
 });
+
+// 监听路由相关状态变化，统一同步 URL Hash（#）
+watch(
+  () => [state.settingsOpen, state.settingsTab, state.sourceFilter, state.activeChatId, state.libraryOpen, state.libraryScopeConvId, state.project?.id],
+  () => {
+    if (state.authenticated) syncHash(true);
+  },
+);
 
 onMounted(() => {
   bootstrapApp();
@@ -214,27 +223,8 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 通用确认框 -->
-    <div v-if="state.confirmDialog" class="modal-overlay" style="z-index:50" @click.self="closeConfirm">
-      <div class="modal-card" role="dialog" :aria-label="state.confirmDialog.title">
-        <div class="dhead">
-          <h2>{{ state.confirmDialog.title }}</h2>
-          <button class="ico" aria-label="关闭" @click="closeConfirm"><Icon name="close" :size="18" /></button>
-        </div>
-        <div class="body stack">
-          <p style="white-space:pre-line">{{ state.confirmDialog.message }}</p>
-        </div>
-        <div class="dfoot">
-          <button class="btn" @click="closeConfirm">取消</button>
-          <button
-            :class="state.confirmDialog.danger ? 'destruct' : 'primary'"
-            @click="() => { const fn = state.confirmDialog.onConfirm; closeConfirm(); fn?.(); }"
-          >
-            {{ state.confirmDialog.confirmText }}
-          </button>
-        </div>
-      </div>
-    </div>
+    <!-- 全局统一自定义对话框 -->
+    <AppDialog />
 
     <!-- 关于 LiteChat -->
     <div v-if="state.aboutOpen" class="modal-overlay" @click.self="state.aboutOpen = false">

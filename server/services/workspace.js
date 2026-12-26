@@ -20,6 +20,78 @@ export function fail(code, message, extra = {}) {
 const PREFIXED_SPACE_RE = /^\d{4}-\d{2}-\d{2}\.\d{6}-(.+)$/;
 const HISTORY_KEY_PREFIX = 'history:';
 const LEGACY_BLOB_RE = /^blob_[\w-]+$/;
+const TEXT_MIME_MAP = {
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.markdown': 'text/markdown; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.jsonc': 'text/plain; charset=utf-8',
+  '.html': 'text/plain; charset=utf-8',
+  '.htm': 'text/plain; charset=utf-8',
+  '.css': 'text/plain; charset=utf-8',
+  '.js': 'text/plain; charset=utf-8',
+  '.mjs': 'text/plain; charset=utf-8',
+  '.cjs': 'text/plain; charset=utf-8',
+  '.ts': 'text/plain; charset=utf-8',
+  '.tsx': 'text/plain; charset=utf-8',
+  '.jsx': 'text/plain; charset=utf-8',
+  '.vue': 'text/plain; charset=utf-8',
+  '.svg': 'text/plain; charset=utf-8',
+  '.xml': 'text/plain; charset=utf-8',
+  '.yml': 'text/plain; charset=utf-8',
+  '.yaml': 'text/plain; charset=utf-8',
+  '.toml': 'text/plain; charset=utf-8',
+  '.ini': 'text/plain; charset=utf-8',
+  '.conf': 'text/plain; charset=utf-8',
+  '.cfg': 'text/plain; charset=utf-8',
+  '.log': 'text/plain; charset=utf-8',
+  '.sql': 'text/plain; charset=utf-8',
+  '.sh': 'text/plain; charset=utf-8',
+  '.bash': 'text/plain; charset=utf-8',
+  '.zsh': 'text/plain; charset=utf-8',
+  '.ps1': 'text/plain; charset=utf-8',
+  '.bat': 'text/plain; charset=utf-8',
+  '.cmd': 'text/plain; charset=utf-8',
+  '.py': 'text/plain; charset=utf-8',
+  '.go': 'text/plain; charset=utf-8',
+  '.rs': 'text/plain; charset=utf-8',
+  '.java': 'text/plain; charset=utf-8',
+  '.kt': 'text/plain; charset=utf-8',
+  '.c': 'text/plain; charset=utf-8',
+  '.h': 'text/plain; charset=utf-8',
+  '.cpp': 'text/plain; charset=utf-8',
+  '.hpp': 'text/plain; charset=utf-8',
+  '.cc': 'text/plain; charset=utf-8',
+  '.cs': 'text/plain; charset=utf-8',
+  '.php': 'text/plain; charset=utf-8',
+  '.rb': 'text/plain; charset=utf-8',
+  '.swift': 'text/plain; charset=utf-8',
+  '.scss': 'text/plain; charset=utf-8',
+  '.sass': 'text/plain; charset=utf-8',
+  '.less': 'text/plain; charset=utf-8',
+  '.env': 'text/plain; charset=utf-8',
+};
+const BINARY_MIME_MAP = {
+  '.pdf': 'application/pdf',
+  '.zip': 'application/zip',
+  '.gz': 'application/gzip',
+  '.tar': 'application/x-tar',
+  '.7z': 'application/x-7z-compressed',
+  '.rar': 'application/vnd.rar',
+  '.ico': 'image/x-icon',
+  '.bmp': 'image/bmp',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+};
+export const isBinaryMime = mime => mime === 'application/octet-stream' || /^(audio|video|font|application\/(pdf|zip|gzip|x-tar|x-7z|vnd\.rar))/.test(mime || '');
+export const isEditableMime = mime => !!mime && !mime.startsWith('image/') && !isBinaryMime(mime);
+export const MAX_WORKSPACE_FILE_BYTES = 50 * 1024 * 1024;
 
 /**
  * 历史版本与回收站文件的内部存储根目录（与 workspaces 同级，保证 workspaces 内只有真实文件结构）
@@ -265,20 +337,53 @@ export function checkVersion(node, expectedVersion) {
 }
 
 export function validateBytes(name, bytes) {
+  if (!Buffer.isBuffer(bytes)) fail('invalid_format', '无效的文件内容');
+  if (bytes.length > MAX_WORKSPACE_FILE_BYTES) fail('limit_exceeded', '单个文件不能超过 50 MB');
   const ext = path.posix.extname(name).toLowerCase();
-  const image = ['.jpg','.jpeg','.webp','.gif','.png'].includes(ext);
-  const inspected = image ? inspectImageBuffer(bytes) : inspectTextBuffer(bytes, ext);
-  if (!inspected.ok || (image && inspected.ext !== (ext === '.jpeg' ? '.jpg' : ext))) fail('invalid_format', inspected.error || '文件扩展名不匹配');
-  return inspected.mime;
+  const isRasterImage = ['.jpg', '.jpeg', '.webp', '.gif', '.png'].includes(ext);
+  // 空文件允许创建任意扩展名并作为可编辑文本打开
+  if (bytes.length === 0) {
+    return TEXT_MIME_MAP[ext] || 'text/plain; charset=utf-8';
+  }
+  if (isRasterImage) {
+    const inspected = inspectImageBuffer(bytes);
+    if (inspected.ok) return inspected.mime;
+    return 'application/octet-stream';
+  }
+  if (BINARY_MIME_MAP[ext]) {
+    return BINARY_MIME_MAP[ext];
+  }
+  if (TEXT_MIME_MAP[ext]) {
+    if (bytes.includes(0x00)) return 'application/octet-stream';
+    try {
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      return TEXT_MIME_MAP[ext];
+    } catch {
+      return 'application/octet-stream';
+    }
+  }
+  // 未知扩展名：若为合法且不含 NUL 的 UTF-8 文本则视为文本，否则按二进制存储
+  if (bytes.length <= 2 * 1024 * 1024 && !bytes.includes(0x00)) {
+    try {
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      return 'text/plain; charset=utf-8';
+    } catch {
+      return 'application/octet-stream';
+    }
+  }
+  return 'application/octet-stream';
 }
 
 export function uniquePath(space, name) {
   validPath(name);
   const { dir, ext, name: base } = path.posix.parse(name);
   let candidate = name;
+  // 若目标已存在，按 (2), (3), ... 数字递增自动重命名
   for (let index = 2; atPath(space, candidate); index++) {
     const suffix = ` (${index})${ext}`;
-    candidate = path.posix.join(dir, base.slice(0, 120 - suffix.length) + suffix);
+    const stem = base.replace(/\s+\(\d+\)$/, '');
+    const maxLen = Math.max(1, 120 - suffix.length);
+    candidate = path.posix.join(dir, stem.slice(0, maxLen) + suffix);
   }
   return candidate;
 }
@@ -326,8 +431,8 @@ export function mutate(space, input, meta = {}, batch = null) {
   const item = current ? { ...current } : { id: uid('node'), kind: action === 'mkdir' ? 'dir' : 'file' };
   item.path = target;
   if (action === 'create' || action === 'save') {
-    if (item.kind !== 'file' || current?.mime.startsWith('image/')) fail('invalid_format', '不能编辑此文件');
-    if (!input.bytes && typeof input.content !== 'string') fail('invalid_format', '需要文本内容');
+    if (item.kind !== 'file' || (action === 'save' && !isEditableMime(current?.mime))) fail('invalid_format', '不能编辑此文件');
+    if (!input.bytes && typeof input.content !== 'string') fail('invalid_format', '需要文件内容');
     const bytes = input.bytes || Buffer.from(input.content);
     item.mime = validateBytes(target, bytes);
     item.digest = digest(bytes);
@@ -365,9 +470,29 @@ export function mutate(space, input, meta = {}, batch = null) {
       if (target.startsWith(current.path + '/')) fail('invalid_path', '不能移入自身子目录');
       const children = all(`${selectNode} WHERE n.space=? AND n.deleted=0`, space)
         .filter(child => child.path.startsWith(current.path + '/'));
-      if (children.length && action === 'trash') fail('not_empty', '仅可删除空目录');
+      if (children.length && action === 'trash' && !input.recursive) fail('not_empty', '仅可删除空目录');
       const oldDir = disk(space, current.path);
       if (action === 'trash') {
+        // 先按深度倒序将非空目录下的子文件归档到历史区并删除，再删除空目录
+        const sortedChildren = [...children].sort((a, b) => b.path.length - a.path.length);
+        for (const child of sortedChildren) {
+          if (child.kind === 'file') {
+            const archived = archiveActiveToHistory(space, child, batch);
+            const childPath = disk(space, child.path);
+            if (fs.existsSync(childPath)) {
+              fs.unlinkSync(childPath);
+              if (archived) batch.push({ type: 'restore', path: childPath, backupPath: archived.histPath });
+            }
+            publish(space, { ...child, storage_key: archived ? archived.histKey : null, deleted: 1 }, { ...meta, action });
+          } else {
+            const childDir = disk(space, child.path);
+            if (fs.existsSync(childDir)) {
+              fs.rmdirSync(childDir);
+              batch.push({ type: 'mkdir', path: childDir });
+            }
+            publish(space, { ...child, storage_key: null, deleted: 1 }, { ...meta, action });
+          }
+        }
         if (fs.existsSync(oldDir)) {
           fs.rmdirSync(oldDir);
           batch.push({ type: 'mkdir', path: oldDir });
@@ -424,6 +549,29 @@ export function mutate(space, input, meta = {}, batch = null) {
       batch.push({ type: 'rmdir', path: targetDir });
       item.storage_key = null;
       markStandaloneWorkspaceReady(space);
+      // 还原文件夹时同步恢复其下未冲突的已删除子项
+      const trashedChildren = all(`${selectNode} WHERE n.space=? AND n.deleted=1`, space)
+        .filter(child => child.path.startsWith(current.path + '/'))
+        .sort((a, b) => a.path.length - b.path.length);
+      for (const child of trashedChildren) {
+        if (atPath(space, child.path)) continue;
+        if (child.kind === 'dir') {
+          const childDir = disk(space, child.path);
+          fs.mkdirSync(childDir, { recursive: true });
+          batch.push({ type: 'rmdir', path: childDir });
+          publish(space, { ...child, storage_key: null, deleted: 0 }, { ...meta, action });
+        } else {
+          try {
+            const { filePath: childFile } = snapshot(child, child.version);
+            const childTarget = disk(space, child.path);
+            writeFileAtomic(childTarget, fs.readFileSync(childFile));
+            batch.push({ type: 'unlink', path: childTarget });
+            publish(space, { ...child, storage_key: child.path, deleted: 0 }, { ...meta, action });
+          } catch {
+            // 缺失历史副本的子文件跳过
+          }
+        }
+      }
     }
     item.deleted = 0;
   } else if (action === 'mkdir') {
@@ -447,6 +595,69 @@ export function mutate(space, input, meta = {}, batch = null) {
     if (parent) publish(space, parent, { action: 'children' });
   }
   return result;
+}
+
+/**
+ * 复制文件或非空文件夹到目标目录（重名自动按数字递增重命名）
+ */
+export function copyNode(space, id, targetDir = '', meta = {}) {
+  const source = byId(id);
+  if (!source || source.space !== space || source.deleted) fail('not_found', '源节点不存在');
+  const cleanDir = targetDir ? validPath(targetDir) : '';
+  if (cleanDir && atPath(space, cleanDir)?.kind !== 'dir') fail('not_found', '目标目录不存在');
+  if (source.kind === 'dir' && (cleanDir === source.path || cleanDir.startsWith(source.path + '/'))) {
+    fail('invalid_path', '不能将文件夹复制到自身或其子目录');
+  }
+  const baseName = path.posix.basename(source.path);
+  const desiredRoot = cleanDir ? `${cleanDir}/${baseName}` : baseName;
+  const created = [];
+  try {
+    return runTransaction(() => {
+      const targetRoot = uniquePath(space, desiredRoot);
+      if (source.kind === 'file') {
+        const bytes = fs.readFileSync(snapshot(source).filePath);
+        return mutate(space, { action: 'create', path: targetRoot, bytes }, { action: 'copy', ...meta }, created);
+      }
+      // 先快照子项列表，避免复制过程中产生无限递归
+      const children = all(`${selectNode} WHERE n.space=? AND n.deleted=0`, space)
+        .filter(child => child.path.startsWith(source.path + '/'))
+        .sort((a, b) => a.path.length - b.path.length);
+      const rootDirNode = mutate(space, { action: 'mkdir', path: targetRoot }, { action: 'copy', ...meta }, created);
+      for (const child of children) {
+        const rel = child.path.slice(source.path.length);
+        const dest = validPath(targetRoot + rel);
+        if (child.kind === 'dir') {
+          mutate(space, { action: 'mkdir', path: dest }, { action: 'copy', ...meta }, created);
+        } else {
+          const bytes = fs.readFileSync(snapshot(child).filePath);
+          mutate(space, { action: 'create', path: dest, bytes }, { action: 'copy', ...meta }, created);
+        }
+      }
+      // 返回包含最新子项版本号的目录节点
+      return byId(rootDirNode.id);
+    });
+  } catch (error) {
+    rollbackBatch(created);
+    throw error;
+  }
+}
+
+/**
+ * 确保相对目录链存在（用于拖拽上传文件夹时自动创建上级目录）
+ */
+export function ensureDirChain(space, dirPath, meta = {}, batch = null) {
+  const clean = validPath(dirPath);
+  const parts = clean.split('/');
+  let acc = '';
+  for (const part of parts) {
+    acc = acc ? `${acc}/${part}` : part;
+    const existing = atPath(space, acc);
+    if (existing) {
+      if (existing.kind !== 'dir') fail('already_exists', `路径冲突：${acc}`);
+      continue;
+    }
+    mutate(space, { action: 'mkdir', path: acc }, meta, batch);
+  }
 }
 
 /**

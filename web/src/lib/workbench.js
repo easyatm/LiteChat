@@ -1,15 +1,99 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { apiRequest as api } from './api.js';
+import { showConfirm, showUnsavedDialog } from './dialog.js';
 import { closeLibrary, showToast, state, switchProject, watchSpace } from './store.js';
 import { bundlePage, loadFile } from './preview.js';
 
-export const dirty = tab => tab.text !== tab.base;
-export const image = file => file?.mime?.startsWith('image/');
-export const ext = file => file?.path.split('.').pop().toLowerCase();
-export const language = tab => ({ js:'javascript', md:'markdown', svg:'xml', html:'html', css:'css', json:'json' }[ext(tab)] || 'plaintext');
-export const warn = error => showToast(error.message || '操作失败');
-export const labels = { create:'创建', save:'保存', upload:'上传', template:'模板导入', move:'移动', trash:'移入回收站', restore:'恢复', revert:'还原', tool:'工具产出', output:'助手生成' };
-const textOf = async file => image(file) ? '' : (await loadFile(file)).text();
+export const dirty = tab => !tab.binary && !image(tab) && tab.text !== tab.base;
+export const image = file => Boolean(file?.mime?.startsWith('image/'));
+export const binary = file => {
+  const m = file?.mime || '';
+  return m === 'application/octet-stream' || /^(audio|video|font|application\/(pdf|zip|gzip|x-tar|x-7z|vnd\.rar))/.test(m);
+};
+export const ext = file => {
+  const name = String(file?.path || '').split('/').pop() || '';
+  const dot = name.lastIndexOf('.');
+  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
+};
+export const language = tab => ({
+  js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript',
+  ts: 'typescript', tsx: 'typescript',
+  md: 'markdown', markdown: 'markdown',
+  svg: 'xml', xml: 'xml',
+  html: 'html', htm: 'html',
+  css: 'css', scss: 'css', sass: 'css', less: 'css',
+  json: 'json', jsonc: 'json',
+}[ext(tab)] || 'plaintext');
+export const canPreview = tab => tab && !image(tab) && !binary(tab) && ['svg', 'md', 'csv', 'json'].includes(ext(tab));
+export const warn = error => showToast(error?.message || '操作失败');
+export const labels = { create: '创建', save: '保存', upload: '上传', copy: '复制', template: '模板导入', move: '移动', trash: '移入回收站', restore: '恢复', revert: '还原', tool: '工具产出', output: '助手生成' };
+
+const textOf = async file => (image(file) || binary(file)) ? '' : (await loadFile(file)).text();
+const STORAGE_PREFIX = 'litechat_wb:';
+
+function readStored(spaceId) {
+  if (!spaceId) return null;
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_PREFIX + spaceId) || 'null');
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(spaceId, data) {
+  if (!spaceId) return;
+  try {
+    localStorage.setItem(STORAGE_PREFIX + spaceId, JSON.stringify(data));
+  } catch {
+    // 存储配额不足时忽略，避免阻塞编辑
+  }
+}
+
+/**
+ * 递归读取 DataTransferItem / FileSystemEntry 列表（支持外部拖入非空文件夹与任意文件）
+ */
+export async function collectDroppedEntries(dataTransfer) {
+  const files = [];
+  const dirs = [];
+  const items = [...(dataTransfer?.items || [])];
+  const entries = items
+    .map(item => (typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null))
+    .filter(Boolean);
+
+  if (entries.length) {
+    const walkEntry = async (entry, parentPath) => {
+      const relPath = parentPath ? `${parentPath}/${entry.name}` : entry.name;
+      if (entry.isFile) {
+        const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+        files.push({ file, relativePath: relPath });
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        const children = [];
+        let batch;
+        do {
+          batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+          children.push(...batch);
+        } while (batch.length > 0);
+        if (!children.length) {
+          dirs.push(relPath);
+        } else {
+          for (const child of children) {
+            await walkEntry(child, relPath);
+          }
+        }
+      }
+    };
+    for (const entry of entries) {
+      await walkEntry(entry, '');
+    }
+    return { files, dirs };
+  }
+
+  for (const file of [...(dataTransfer?.files || [])]) {
+    files.push({ file, relativePath: file.name });
+  }
+  return { files, dirs };
+}
 
 export function useWorkbench() {
   const project = computed(() => state.project);
@@ -30,9 +114,11 @@ export function useWorkbench() {
   const page = ref('');
   const frame = ref(null);
   const runtimeError = ref('');
-  const layout = reactive({ left:true, right:true, view:'files', explorer:245, assistant:380 });
+  const clipboard = ref(null); // { mode: 'copy' | 'cut', node }
+  const layout = reactive({ left: true, right: true, view: 'files', explorer: 252, assistant: 380, timelineOpen: true, timelineHeight: 190 });
   const url = computed(() => `/api/workspaces/${space.value}/nodes`);
   const prefix = computed(() => selected.value?.kind === 'dir' && !selected.value.deleted ? selected.value.path + '/' : '');
+
   const visible = computed(() => {
     const query = search.value.trim().toLowerCase();
     const compareNodes = (a, b) => {
@@ -76,48 +162,123 @@ export function useWorkbench() {
     visit('', 0);
     return out;
   });
+
   let refreshId = 0;
   let timer;
+  let persistTimer;
   let stopped = false;
-  function display(next) { page.value=''; runtimeError.value=''; mode.value=next; }
-  function focus(tab) {
-    active.value = tab;
-    selected.value = tree.value.find(item => item.id === tab?.id) || null;
-    const previewExts = project.value ? ['svg', 'csv', 'json'] : ['md', 'svg', 'csv', 'json'];
-    display(previewExts.includes(ext(tab)) ? 'preview' : 'edit');
-    if (tab) layout.view = 'edit';
-    getHistory().catch(warn);
+
+  function persist() {
+    if (!space.value) return;
+    writeStored(space.value, {
+      expanded: [...expanded],
+      tabs: tabs.value.map(tab => ({
+        id: tab.id,
+        path: tab.path,
+        preview: Boolean(tab.preview),
+        line: tab.line || 1,
+        position: tab.position || { lineNumber: 1, column: 1 },
+        dirty: dirty(tab),
+        text: dirty(tab) ? tab.text : undefined,
+        base: dirty(tab) ? tab.base : undefined,
+        version: tab.version,
+      })),
+      active: active.value?.id || null,
+      mode: mode.value === 'run' || mode.value === 'diff' ? 'edit' : mode.value,
+      layout: { ...layout },
+    });
   }
+
+  function schedulePersist() {
+    clearTimeout(persistTimer);
+    persistTimer = setTimeout(persist, 180);
+  }
+
+  function display(next) {
+    page.value = '';
+    runtimeError.value = '';
+    mode.value = next;
+  }
+
+  function focus(tab, preferredMode) {
+    active.value = tab || null;
+    if (tab) {
+      selected.value = tree.value.find(item => item.id === tab.id) || null;
+      const defaultPreview = (project.value ? ['svg', 'csv', 'json'] : ['md', 'svg', 'csv', 'json']).includes(ext(tab));
+      const nextMode = preferredMode || (defaultPreview && !image(tab) && !binary(tab) ? 'preview' : 'edit');
+      display(nextMode);
+      layout.view = 'edit';
+    } else {
+      display('edit');
+    }
+    getHistory().catch(warn);
+    schedulePersist();
+  }
+
+  function pinTab(tab) {
+    if (tab && tab.preview) {
+      tab.preview = false;
+      schedulePersist();
+    }
+  }
+
   async function getHistory(more = false) {
     const tab = active.value;
     if (!more) timeline.value = [];
     if (!tab) return;
     const cursor = more ? timeline.value.at(-1)?.seq : '';
     const result = await api(`/api/files/${tab.id}/history?cursor=${cursor}`);
-    if (tab === active.value) timeline.value = more ? [...timeline.value,...result.entries] : result.entries;
+    if (tab === active.value) timeline.value = more ? [...timeline.value, ...result.entries] : result.entries;
   }
-  async function open(node, version, line) {
+
+  async function open(node, version, line, options = {}) {
     if (!node) throw new Error('文件不存在');
     if (node.kind === 'dir') {
       selected.value = node;
-      if (expanded.has(node.path)) expanded.delete(node.path); else expanded.add(node.path);
+      if (expanded.has(node.path)) expanded.delete(node.path);
+      else expanded.add(node.path);
+      schedulePersist();
       return;
     }
     if (node.space !== space.value) return;
+    const wantPreview = Boolean(options.preview);
     let tab = tabs.value.find(item => item.id === node.id);
-    if (!tab) {
-      const text = await textOf(node);
+    if (tab) {
+      // 如果双击打开已有预览标签，则固定它
+      if (!wantPreview && tab.preview) tab.preview = false;
+    } else {
+      const isBin = binary(node);
+      const isImg = image(node);
+      const text = (isBin || isImg) ? '' : await textOf(node);
       if (node.space !== space.value || stopped) return;
       tab = tabs.value.find(item => item.id === node.id);
       if (!tab) {
-        tabs.value.push({ ...node, text, base:text, selection:'', position:{ lineNumber:1, column:1 } });
-        tab = tabs.value.at(-1);
+        const nextTab = reactive({
+          ...node,
+          text,
+          base: text,
+          binary: isBin,
+          preview: wantPreview,
+          selection: '',
+          position: { lineNumber: 1, column: 1 },
+        });
+        // 预览模式下复用当前未被修改的预览标签
+        if (wantPreview) {
+          const previewIdx = tabs.value.findIndex(item => item.preview && !dirty(item));
+          if (previewIdx >= 0) tabs.value.splice(previewIdx, 1, nextTab);
+          else tabs.value.push(nextTab);
+        } else {
+          tabs.value.push(nextTab);
+        }
+        tab = nextTab;
       }
     }
-    tab.line = line;
-    focus(tab);
-    if (version && version !== tab.version) await compare({ version, path:node.path, mime:node.mime });
+    if (line) tab.line = line;
+    focus(tab, options.mode);
+    if (version && version !== tab.version) await compare({ version, path: node.path, mime: node.mime });
+    schedulePersist();
   }
+
   async function refresh() {
     const request = ++refreshId;
     if (!space.value) return;
@@ -133,182 +294,424 @@ export function useWorkbench() {
     selected.value = rows.find(item => item.id === selected.value?.id) || null;
     for (const tab of tabs.value) {
       const fresh = rows.find(item => item.id === tab.id);
-      if (!fresh || fresh.version === tab.version || tab.saving) continue;
-      const text = await textOf(fresh);
+      if (!fresh) continue;
+      if (fresh.version === tab.version || tab.saving) continue;
+      const isBin = binary(fresh);
+      const isImg = image(fresh);
+      const text = (isBin || isImg) ? '' : await textOf(fresh);
       if (request !== refreshId || stopped || tab.saving) return;
       if (dirty(tab)) tab.conflict = { ...fresh, text };
-      else Object.assign(tab, fresh, { base:text, text, conflict:null });
+      else Object.assign(tab, fresh, { base: text, text, binary: isBin, conflict: null });
       if (tab === active.value) await getHistory();
     }
   }
+
   async function save(tab) {
     if (!tab || !dirty(tab) || tab.saving || readonly.value) return;
     if (tab.conflict || tab.deleted) throw new Error('请先处理文件冲突');
     tab.saving = true;
     const content = tab.text;
     try {
-      const saved = await api(`/api/files/${tab.id}/content`, { method:'PUT', body:{ expectedVersion:tab.version, content } });
-      Object.assign(tab, saved, { base:content });
+      const saved = await api(`/api/files/${tab.id}/content`, { method: 'PUT', body: { expectedVersion: tab.version, content } });
+      Object.assign(tab, saved, { base: content, preview: false });
       if (tab === active.value) await getHistory();
-    } finally { tab.saving = false; await refresh(); }
-  }
-  async function canLeave(list = tabs.value) {
-    for (const tab of list.filter(dirty)) {
-      if (confirm(`保存 ${tab.path} 的修改？`)) await save(tab);
-      else if (!confirm(`放弃 ${tab.path} 尚未保存的内容？`)) return false;
-      else continue;
-      if (dirty(tab)) return false;
+      schedulePersist();
+    } finally {
+      tab.saving = false;
+      await refresh();
     }
-    return true;
   }
+
   async function closeTab(tab) {
-    if (!await canLeave([tab])) return;
+    if (!tab) return;
+    if (dirty(tab)) {
+      const choice = await showUnsavedDialog(tab.path);
+      if (choice === 'cancel') return;
+      if (choice === 'save') {
+        await save(tab);
+        if (dirty(tab)) return;
+      }
+    }
+    const idx = tabs.value.indexOf(tab);
     tabs.value = tabs.value.filter(item => item !== tab);
-    if (active.value === tab) focus(tabs.value.at(-1));
+    if (active.value === tab) {
+      const next = tabs.value[idx] || tabs.value[idx - 1] || null;
+      focus(next);
+    }
+    schedulePersist();
   }
-  function persist() {
-    if (project.value) sessionStorage.setItem(`layout:${space.value}`, JSON.stringify({ expanded:[...expanded], tabs:tabs.value.map(tab=>tab.id), active:active.value?.id, layout }));
-  }
+
   async function leave() {
-    if (!await canLeave()) return;
     persist();
-    if (project.value) await switchProject(null); else closeLibrary();
+    if (project.value) await switchProject(null);
+    else closeLibrary();
   }
+
   async function choose(id) {
-    if (!await canLeave()) return;
+    persist();
     const target = state.projects.find(item => item.id === id);
     if (target) return switchProject(target);
-    tabs.value = []; tree.value = []; focus(null); expanded.clear(); search.value = '';
-    space.value = id; watchSpace(id); await refresh();
+    tabs.value = [];
+    tree.value = [];
+    focus(null);
+    expanded.clear();
+    search.value = '';
+    space.value = id;
+    watchSpace(id);
+    await refresh();
+    await restoreState();
   }
+
   function reveal(name) {
-    const parts = name.split('/');
+    const parts = String(name || '').split('/');
     for (let depth = 1; depth < parts.length; depth++) expanded.add(parts.slice(0, depth).join('/'));
   }
-  async function create(kind, name, content = '', file) {
-    const body = { kind, path:name, content };
-    if (file) {
-      const data = new FormData(); data.append('file', file);
-      body.draftId = (await api('/api/files/drafts',{ method:'POST',body:data,isFormData:true })).draft.id;
-    }
-    const result = await api(url.value, { method:'POST',body });
+
+  async function create(kind, name, content = '') {
+    const result = await api(url.value, { method: 'POST', body: { kind, path: name, content } });
     trash.value = false;
     reveal(result.path);
     await refresh();
-    if (kind === 'file') await open(result);
-    else { expanded.add(result.path); selected.value = result; }
+    if (kind === 'file') {
+      await open(result, undefined, undefined, { preview: false });
+    } else {
+      expanded.add(result.path);
+      selected.value = tree.value.find(n => n.id === result.id) || result;
+    }
+    schedulePersist();
+    return result;
   }
-  async function modify(node, operation, path) {
-    const body = { expectedVersion:node.version, path };
-    await api(`${url.value}/${node.id}${operation==='restore'?'/restore':''}`, { method:{ restore:'POST', trash:'DELETE', move:'PATCH' }[operation], body });
-    if (operation === 'move') {
-      reveal(path);
-      const renamed = name => name === node.path || name.startsWith(node.path + '/') ? path + name.slice(node.path.length) : name;
-      for (const name of [...expanded]) {
-        if (renamed(name) !== name) { expanded.delete(name); expanded.add(renamed(name)); }
+
+  /**
+   * 直接上传任意类型文件（不限制扩展名，支持指定相对路径以保留文件夹层级，重名自动数字递增）
+   */
+  async function uploadFile(file, targetRelativePath = '') {
+    const form = new FormData();
+    form.append('file', file);
+    const desiredPath = targetRelativePath || (prefix.value + file.name);
+    form.append('path', desiredPath);
+    const data = await api(`/api/workspaces/${encodeURIComponent(space.value)}/upload`, {
+      method: 'POST',
+      body: form,
+      isFormData: true,
+    });
+    trash.value = false;
+    reveal(data.path);
+    return data;
+  }
+
+  /**
+   * 批量上传文件与空文件夹（外部拖拽/多选上传/剪贴板粘贴共用）
+   */
+  async function uploadBatch({ files = [], dirs = [] }, baseDir = '') {
+    const base = baseDir ? baseDir.replace(/\/+$/, '') + '/' : '';
+    let count = 0;
+    for (const dir of dirs) {
+      try {
+        await api(url.value, { method: 'POST', body: { kind: 'dir', path: base + dir } });
+        reveal(base + dir);
+        expanded.add(base + dir);
+        count++;
+      } catch (err) {
+        if (!/已存在/.test(err.message)) throw err;
       }
-      if (space.value === (state.project?.id || state.activeChatId)) state.directory = renamed(state.directory);
+    }
+    for (const item of files) {
+      const f = item.file || item;
+      const rel = item.relativePath || f.name;
+      await uploadFile(f, base + rel);
+      count++;
     }
     await refresh();
+    schedulePersist();
+    if (count > 0) showToast(`已导入 ${count} 项`);
   }
+
+  /**
+   * 复制文件或非空文件夹到目标目录（重名自动递增重命名）
+   */
+  async function copyNodeTo(sourceId, targetDir = '') {
+    const result = await api(`/api/workspaces/${encodeURIComponent(space.value)}/copy`, {
+      method: 'POST',
+      body: { id: sourceId, targetDir },
+    });
+    trash.value = false;
+    if (targetDir) expanded.add(targetDir);
+    reveal(result.path);
+    await refresh();
+    selected.value = tree.value.find(n => n.id === result.id) || result;
+    schedulePersist();
+    return result;
+  }
+
+  async function modify(node, operation, targetPath, options = {}) {
+    const body = { expectedVersion: node.version, path: targetPath, recursive: Boolean(options.recursive) };
+    await api(`${url.value}/${node.id}${operation === 'restore' ? '/restore' : ''}`, {
+      method: { restore: 'POST', trash: 'DELETE', move: 'PATCH' }[operation],
+      body,
+    });
+    if (operation === 'move') {
+      reveal(targetPath);
+      const renamed = name => name === node.path || name.startsWith(node.path + '/') ? targetPath + name.slice(node.path.length) : name;
+      for (const name of [...expanded]) {
+        if (renamed(name) !== name) {
+          expanded.delete(name);
+          expanded.add(renamed(name));
+        }
+      }
+      for (const tab of tabs.value) {
+        const nextPath = renamed(tab.path);
+        if (nextPath !== tab.path) tab.path = nextPath;
+      }
+      if (space.value === (state.project?.id || state.activeChatId)) {
+        state.directory = renamed(state.directory);
+      }
+    } else if (operation === 'trash') {
+      // 关闭已被移入回收站的标签
+      const trashedTabs = tabs.value.filter(tab => tab.id === node.id || tab.path.startsWith(node.path + '/'));
+      if (trashedTabs.length) {
+        tabs.value = tabs.value.filter(tab => !trashedTabs.includes(tab));
+        if (trashedTabs.includes(active.value)) focus(tabs.value.at(-1) || null);
+      }
+    }
+    await refresh();
+    schedulePersist();
+  }
+
+  async function trashWithConfirm(node) {
+    if (!node || readonly.value) return;
+    const isDir = node.kind === 'dir';
+    const hasChildren = isDir && tree.value.some(item => !item.deleted && item.path.startsWith(node.path + '/'));
+    const msg = hasChildren
+      ? `确定将非空文件夹「${node.path}」及其全部子内容移入回收站吗？`
+      : `确定将「${node.path}」移入回收站吗？`;
+    const ok = await showConfirm(msg, {
+      title: '移入回收站',
+      confirmText: '删除',
+      cancelText: '取消',
+      defaultIndex: 0,
+      danger: true,
+    });
+    if (!ok) return;
+    await modify(node, 'trash', undefined, { recursive: true });
+    showToast('已移入回收站');
+  }
+
+  async function pasteInto(targetDir = '') {
+    const clip = clipboard.value;
+    if (!clip?.node || readonly.value) return;
+    const node = tree.value.find(n => n.id === clip.node.id && !n.deleted);
+    if (!node) {
+      clipboard.value = null;
+      return showToast('剪贴板中的项目已不存在');
+    }
+    if (clip.mode === 'copy') {
+      await copyNodeTo(node.id, targetDir);
+      showToast('已粘贴');
+    } else if (clip.mode === 'cut') {
+      const baseName = node.path.split('/').pop();
+      const dest = targetDir ? `${targetDir}/${baseName}` : baseName;
+      if (dest !== node.path) {
+        await modify(node, 'move', dest);
+        showToast('已移动');
+      }
+      clipboard.value = null;
+    }
+  }
+
   async function compare(entry, other) {
     const tab = active.value;
-    const before = { ...entry,id:tab.id };
-    const after = { ...(other || tab),id:tab.id };
-    const [original, modified] = await Promise.all([textOf(before),textOf(after)]);
+    const before = { ...entry, id: tab.id };
+    const after = { ...(other || tab), id: tab.id };
+    const [original, modified] = await Promise.all([textOf(before), textOf(after)]);
     if (tab !== active.value) return;
-    diff.value = { before, after, original, modified, baseline:tab.version };
-    display('diff'); layout.view = 'edit';
+    diff.value = { before, after, original, modified, baseline: tab.version };
+    display('diff');
+    layout.view = 'edit';
   }
+
   async function revert() {
     const tab = active.value;
     if (dirty(tab) || tab.conflict) throw new Error('请先保存或放弃本地修改');
-    if (!confirm(`在 ${tab.path} 创建一个还原版本？`)) return;
-    await api(`/api/files/${tab.id}/revert`, { method:'POST', body:{ sourceVersion:diff.value.before.version, expectedVersion:diff.value.baseline } });
-    display('edit'); await refresh();
+    const ok = await showConfirm(`在 ${tab.path} 创建一个还原版本？`, {
+      title: '还原版本',
+      confirmText: '还原',
+      cancelText: '取消',
+      defaultIndex: 0,
+    });
+    if (!ok) return;
+    await api(`/api/files/${tab.id}/revert`, { method: 'POST', body: { sourceVersion: diff.value.before.version, expectedVersion: diff.value.baseline } });
+    display('edit');
+    await refresh();
   }
+
   function resolveConflict(discard) {
     const tab = active.value;
     const fresh = tab.conflict;
     const text = discard ? fresh.text : tab.text;
-    Object.assign(tab, fresh, { text, base:fresh.text, conflict:null });
+    Object.assign(tab, fresh, { text, base: fresh.text, conflict: null });
     display('edit');
+    schedulePersist();
   }
+
   function attach(tab) {
     if (state.draftAttachments.length >= 6) return showToast('每次最多 6 个附件');
     if (dirty(tab)) return showToast('请先保存文件');
     if (tab.selection && mode.value === 'edit') state.draftText += `\n${tab.path}\n${tab.selection}`;
-    else state.draftAttachments.push({ id:tab.id, version:tab.version, name:tab.path, isImage:image(tab), sizeBytes:tab.size });
-    if (!project.value) leave().catch(warn); else { layout.right=true; layout.view='ai'; }
+    else state.draftAttachments.push({ id: tab.id, version: tab.version, name: tab.path, isImage: image(tab), sizeBytes: tab.size });
+    if (!project.value) leave().catch(warn);
+    else {
+      layout.right = true;
+      layout.view = 'ai';
+    }
   }
+
   async function runPage() {
     const tab = active.value;
     if (dirty(tab)) throw new Error('请先保存再运行');
     display('edit');
     const html = await bundlePage(tab, tree.value);
-    if (html && active.value === tab && !stopped) { page.value = html; mode.value = 'run'; }
+    if (html && active.value === tab && !stopped) {
+      page.value = html;
+      mode.value = 'run';
+    }
   }
+
   async function requestFile() {
     const request = state.fileRequest;
     layout.left = true;
-    if (request?.search) { layout.view = 'files'; return; }
-    if (!request?.fileId && !request?.path && !request?.proposal) { layout.view='files'; return; }
+    if (request?.search) {
+      layout.view = 'files';
+      return;
+    }
+    if (!request?.fileId && !request?.path && !request?.proposal) {
+      layout.view = 'files';
+      return;
+    }
     const node = tree.value.find(item => request.fileId ? item.id === request.fileId : !item.deleted && item.path === request.path);
     if (request.proposal) {
       const preview = await api(`/api/workspaces/${space.value}/preview/${request.proposal}`);
-      if (node) await open(node);
+      if (node) await open(node, undefined, undefined, { preview: false });
       diff.value = preview;
-      display('diff'); layout.view='edit'; return;
+      display('diff');
+      layout.view = 'edit';
+      return;
     }
-    await open(node, request.version, request.line);
+    await open(node, request.version, request.line, { preview: false });
   }
-  function beforeUnload(event) {
+
+  async function restoreState() {
+    const saved = readStored(space.value);
+    if (!saved) return;
+    if (Array.isArray(saved.expanded)) {
+      saved.expanded.forEach(name => expanded.add(name));
+    }
+    if (Array.isArray(saved.tabs)) {
+      for (const item of saved.tabs) {
+        const savedId = typeof item === 'string' ? item : item?.id;
+        const node = tree.value.find(n => n.id === savedId && !n.deleted);
+        if (!node) continue;
+        const isBin = binary(node);
+        const isImg = image(node);
+        if (typeof item === 'object' && item?.dirty && !isBin && !isImg) {
+          const freshText = await textOf(node);
+          const tab = reactive({
+            ...node,
+            text: item.text ?? freshText,
+            base: item.base ?? freshText,
+            binary: isBin,
+            preview: false,
+            line: item.line || 1,
+            selection: '',
+            position: item.position || { lineNumber: 1, column: 1 },
+            conflict: item.version && item.version !== node.version ? { ...node, text: freshText } : null,
+          });
+          tabs.value.push(tab);
+        } else {
+          await open(node, undefined, item?.line, { preview: Boolean(item?.preview) });
+          const opened = tabs.value.find(t => t.id === node.id);
+          if (opened && item?.position) opened.position = item.position;
+        }
+      }
+    }
+    const targetTab = tabs.value.find(tab => tab.id === saved.active) || tabs.value.at(-1) || null;
+    if (saved.layout) Object.assign(layout, saved.layout);
+    focus(targetTab, saved.mode);
+  }
+
+  function flushPersist() {
+    clearTimeout(persistTimer);
     persist();
-    if (tabs.value.some(dirty)) { event.preventDefault(); event.returnValue=''; }
   }
+
   function receive(event) {
-    if (event.source === frame.value?.contentWindow && typeof event.data?.previewError === 'string') runtimeError.value = event.data.previewError.slice(0,500);
+    if (event.source === frame.value?.contentWindow && typeof event.data?.previewError === 'string') {
+      runtimeError.value = event.data.previewError.slice(0, 500);
+    }
   }
+
   watch(() => state.fileRequest, () => requestFile().catch(warn));
   watch(() => state.spaceEvent, event => {
     if (event?.space !== space.value) return;
     if (event.action === 'removed') {
-      state.projects=state.projects.filter(item=>item.id!==space.value);
-      tabs.value=[]; tree.value=[]; focus(null);
-      state.projectDialog=null;
-      if (project.value) switchProject(null).catch(warn); else closeLibrary();
+      localStorage.removeItem(STORAGE_PREFIX + space.value);
+      state.projects = state.projects.filter(item => item.id !== space.value);
+      tabs.value = [];
+      tree.value = [];
+      focus(null);
+      state.projectDialog = null;
+      if (project.value) switchProject(null).catch(warn);
+      else closeLibrary();
       return;
     }
-    clearTimeout(timer); timer = setTimeout(() => refresh().catch(warn), 100);
+    clearTimeout(timer);
+    timer = setTimeout(() => refresh().catch(warn), 100);
     if (page.value) showToast('文件已变化，请重新运行');
   });
   watch(() => state.wsConnected, online => { if (online) refresh().catch(warn); });
-  watch(() => tabs.value.filter(dirty).map(tab=>tab.path), paths => { state.dirtyPaths=paths; });
-  watch(() => state.activeChatId, id => { if (project.value) sessionStorage.setItem(`chat:${space.value}`,id); });
+  // 当用户在预览标签里输入内容时，自动将其固定为正式打开的标签
+  watch(() => tabs.value.map(tab => `${tab.id}:${tab.text === tab.base ? 0 : 1}:${tab.preview ? 1 : 0}`), () => {
+    for (const tab of tabs.value) {
+      if (tab.preview && dirty(tab)) tab.preview = false;
+    }
+    state.dirtyPaths = tabs.value.filter(dirty).map(tab => tab.path);
+    schedulePersist();
+  });
+  watch(() => [...expanded], schedulePersist);
+  watch(() => [layout.left, layout.right, layout.view, layout.explorer, layout.assistant, layout.timelineOpen, layout.timelineHeight], schedulePersist);
+  watch(() => state.activeChatId, id => {
+    if (project.value) localStorage.setItem(`litechat_chat:${space.value}`, id);
+  });
+
   onMounted(async () => {
-    window.addEventListener('beforeunload',beforeUnload);
-    window.addEventListener('message',receive);
+    window.addEventListener('beforeunload', flushPersist);
+    window.addEventListener('pagehide', flushPersist);
+    window.addEventListener('message', receive);
     try {
       if (!project.value) spaces.value = (await api('/api/workspaces')).spaces;
       if (!space.value || stopped) return;
-      watchSpace(space.value); await refresh();
-      const saved = JSON.parse(sessionStorage.getItem(`layout:${space.value}`) || 'null');
-      if (saved) {
-        saved.expanded.forEach(name=>expanded.add(name));
-        for (const id of saved.tabs) {
-          const node = tree.value.find(item=>item.id===id && !item.deleted);
-          if (node) await open(node);
-        }
-        focus(tabs.value.find(item=>item.id===saved.active) || tabs.value.at(-1));
-        Object.assign(layout,saved.layout);
-      }
+      watchSpace(space.value);
+      await refresh();
+      await restoreState();
       if (state.fileRequest) await requestFile();
-    } catch (error) { warn(error); }
+    } catch (error) {
+      warn(error);
+    }
   });
+
   onBeforeUnmount(() => {
-    stopped = true; clearTimeout(timer); watchSpace(''); state.dirtyPaths=[];
-    window.removeEventListener('beforeunload',beforeUnload); window.removeEventListener('message',receive);
+    stopped = true;
+    clearTimeout(timer);
+    flushPersist();
+    watchSpace('');
+    state.dirtyPaths = [];
+    window.removeEventListener('beforeunload', flushPersist);
+    window.removeEventListener('pagehide', flushPersist);
+    window.removeEventListener('message', receive);
   });
-  return { project,spaces,space,current,readonly,tree,tabs,active,selected,expanded,search,trash,timeline,diff,mode,page,frame,runtimeError,layout,prefix,visible,
-    display,focus,getHistory,open,save,closeTab,leave,choose,create,modify,compare,revert,resolveConflict,attach,runPage };
+
+  return {
+    project, spaces, space, current, readonly, tree, tabs, active, selected, expanded, search, trash, timeline, diff, mode, page, frame, runtimeError, clipboard, layout, prefix, visible,
+    display, focus, pinTab, getHistory, open, refresh, save, closeTab, leave, choose, create, uploadFile, uploadBatch, copyNodeTo, modify, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
+  };
 }

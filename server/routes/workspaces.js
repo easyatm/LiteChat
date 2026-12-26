@@ -1,13 +1,20 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
+import multer from 'multer';
 import { runTransaction } from '../db.js';
 import { isConversationBusy, expirePendingToolCalls } from '../services/chat.js';
 import { deleteDraftFile, getDraftFile, removeConversationWorkspaceDir } from '../services/files.js';
 import { browse, editText, workspaceTools } from '../services/workspaceTools.js';
-import { all, atPath, byId, changes, checkVersion, fail, history, importTemplate, mutate, nodes, one, permissions, publicNode, rollbackBatch, run, snapshot,
+import { all, atPath, byId, changes, checkVersion, copyNode, ensureDirChain, fail, history, importTemplate, MAX_WORKSPACE_FILE_BYTES, mutate, nodes, one, permissions, publicNode, rollbackBatch, run, snapshot,
   template, templateBytes, uid, uniquePath, validPath, validateBytes } from '../services/workspace.js';
 import { requireSameOriginAndCsrf, requireWebAuth } from './middleware.js';
+
+const workspaceUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_WORKSPACE_FILE_BYTES, files: 1 },
+});
 
 const router = express.Router();
 router.use(requireWebAuth, requireSameOriginAndCsrf);
@@ -32,7 +39,7 @@ router.post('/projects', saveProject);
 router.patch('/projects/:id', saveProject);
 function saveProject(req, res) {
   const existing = req.params.id && project(req.params.id);
-  const id = existing?.id || uid('pr');
+  const id = existing?.id || randomUUID();
   const { name = existing?.name, permission = existing?.permission || 'write', agent, version } = req.body;
   if (typeof name !== 'string' || !name.trim() || name.length > 80 || !permissions.includes(permission)) fail('invalid_input', '项目名称或权限无效');
   if (existing) {
@@ -131,6 +138,50 @@ router.get('/workspaces/:space/nodes', (req, res) => {
     (!q || row.path.toLowerCase().includes(String(q).toLowerCase())));
   res.json({ nodes: rows.slice(start, start + 200).map(publicNode), cursor: rows.length > start + 200 ? start + 200 : null });
 });
+router.post('/workspaces/:space/upload', (req, res, next) => {
+  workspaceUpload.single('file')(req, res, (err) => {
+    if (err) {
+      res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? '单个文件不能超过 50 MB' : '上传失败' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: '未收到文件内容' });
+      return;
+    }
+    let originalName = req.file.originalname || 'file';
+    try {
+      const decoded = Buffer.from(originalName, 'latin1').toString('utf8');
+      if (decoded && !decoded.includes('\uFFFD')) originalName = decoded;
+    } catch {
+      // 保留原名
+    }
+    try {
+      const space = req.params.space;
+      const rawPath = String(req.body?.path || originalName).replace(/\\/g, '/').replace(/^\/+/, '');
+      const cleanPath = validPath(rawPath);
+      const parent = path.posix.dirname(cleanPath);
+      const created = [];
+      let result;
+      try {
+        result = runTransaction(() => {
+          if (parent !== '.') ensureDirChain(space, parent, { action: 'upload' }, created);
+          const finalPath = uniquePath(space, cleanPath);
+          return mutate(space, { action: 'create', path: finalPath, bytes: req.file.buffer }, { action: 'upload' }, created);
+        });
+      } catch (innerErr) {
+        rollbackBatch(created);
+        throw innerErr;
+      }
+      res.json(publicNode(result));
+    } catch (uploadErr) {
+      next(uploadErr);
+    }
+  });
+});
+router.post('/workspaces/:space/copy', (req, res) => {
+  const { id, targetDir = '' } = req.body || {};
+  res.json(publicNode(copyNode(req.params.space, id, targetDir)));
+});
 router.post('/workspaces/:space/nodes', (req, res) => {
   const { space } = req.params;
   const { kind, content = '', draftId } = req.body;
@@ -143,7 +194,7 @@ router.post('/workspaces/:space/nodes', (req, res) => {
 });
 for (const [method, suffix, action] of [['patch', '', 'move'], ['delete', '', 'trash'], ['post', '/restore', 'restore']]) {
   router[method](`/workspaces/:space/nodes/:id${suffix}`, (req, res) => {
-    res.json(publicNode(mutate(req.params.space, { action, id: req.params.id, path: req.body.path, expectedVersion: req.body.expectedVersion })));
+    res.json(publicNode(mutate(req.params.space, { action, id: req.params.id, path: req.body?.path, expectedVersion: req.body?.expectedVersion, recursive: Boolean(req.body?.recursive) })));
   });
 }
 router.get('/files/:id/history', (req, res) => {

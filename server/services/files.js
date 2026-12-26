@@ -4,7 +4,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { getDb, runTransaction } from '../db.js';
 import { allowedTextExts, inspectImageBuffer, inspectTextBuffer } from './imageHelper.js';
-import { byId, digest, disk, findSpaceDirs, historyDir, mutate, one, publish, rollbackBatch, run, snapshot, spaceFor, uid, uniquePath } from './workspace.js';
+import { byId, digest, disk, findSpaceDirs, historyDir, isBinaryMime, mutate, one, publish, rollbackBatch, run, snapshot, spaceFor, uid, uniquePath } from './workspace.js';
 
 const originLabelMap = {
   upload: '用户上传',
@@ -329,7 +329,7 @@ export function getWorkspaceFileById(fileId, version) {
   const node = byId(fileId);
   if (!node || (node.deleted && !version)) return null;
   const { entry, filePath } = snapshot(node, version);
-  return { row: { original_name: path.posix.basename(entry.path), mime_type: entry.mime, is_image: entry.mime.startsWith('image/') }, filePath };
+  return { row: { original_name: path.posix.basename(entry.path), mime_type: entry.mime, is_image: entry.mime.startsWith('image/'), is_binary: isBinaryMime(entry.mime) }, filePath };
 }
 
 /**
