@@ -5,7 +5,7 @@
   "type": "module",
   "description": "个人自用的单账号 AI 对话应用（网页 / PWA + Siri 快捷指令）",
   "scripts": {
-    "dev:server": "node --no-warnings=ExperimentalWarning --watch server/index.js",
+    "dev:server": "node --no-warnings=ExperimentalWarning --watch server/index.js --port=8421",
     "dev:web": "vite",
     "build": "vite build",
     "start": "node --no-warnings=ExperimentalWarning server/index.js",

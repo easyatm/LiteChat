@@ -15,6 +15,7 @@ import { aggregateUsageRecords } from './usage.js';
 
 // 活跃生成任务：conversationId -> { controller, messageId, stopped }
 const activeJobs = new Map();
+const webConfirmationPrompt = '请核对以下工具操作并确认是否执行。';
 
 function genId(prefix) {
   return `${prefix}_${crypto.randomBytes(9).toString('base64url')}`;
@@ -123,13 +124,17 @@ export function getConversationMessagesDto(conversationId, db = getDb()) {
     .prepare(
       `SELECT * FROM tool_calls
        WHERE conversation_id = ?
-       ORDER BY turn_index ASC, created_at ASC`,
+       ORDER BY turn_index ASC, created_at ASC, rowid ASC`,
     )
     .all(conversationId);
   const callsByMsg = new Map();
   for (const c of calls) {
     if (!callsByMsg.has(c.message_id)) callsByMsg.set(c.message_id, []);
     callsByMsg.get(c.message_id).push(formatToolCallDto(c));
+  }
+
+  if (calls.some((c) => c.text_offset == null)) {
+    restoreToolOffsets(db, conversationId, messages, callsByMsg);
   }
 
   return messages.map((m) => ({
@@ -149,6 +154,39 @@ export function getConversationMessagesDto(conversationId, db = getDb()) {
     createdAt: m.created_at,
     updatedAt: m.updated_at,
   }));
+}
+
+// 旧会话没有偏移量，按输出项顺序匹配实际保存的正文，跳过推理、输入和工具结果。
+function restoreToolOffsets(db, conversationId, messages, callsByMsg) {
+  const legacy = new Map();
+  for (const msg of messages) {
+    const calls = callsByMsg.get(msg.id)?.filter((tc) => tc.textOffset == null);
+    if (calls?.length) legacy.set(msg.id, { calls, text: msg.content_text, offset: 0 });
+  }
+  const items = db.prepare(`
+    SELECT ri.message_id, ri.payload_json FROM response_items ri
+    JOIN messages m ON m.id = ri.message_id AND m.version = ri.version
+    WHERE ri.conversation_id = ? AND m.role = 'assistant' AND m.is_active = 1
+      AND ri.item_type IN ('message', 'function_call')
+    ORDER BY ri.turn_index, ri.seq`);
+  for (const row of items.all(conversationId)) {
+    const msg = legacy.get(row.message_id);
+    if (!msg) continue;
+    const item = safeJsonParse(row.payload_json, null);
+    if (item?.type === 'function_call') {
+      const tc = msg.calls.find((c) => c.textOffset == null && c.callId === (item.call_id || item.id));
+      if (tc) {
+        const isPrompt = tc.policy === 'manual' && (tc.entry === 'siri' || msg.text === webConfirmationPrompt);
+        tc.textOffset = isPrompt ? msg.text.length : msg.offset;
+      }
+    } else if (Array.isArray(item?.content)) {
+      for (const part of item.content) {
+        if (part?.type !== 'output_text' || !part.text) continue;
+        const start = msg.text.indexOf(part.text, msg.offset);
+        if (start >= 0) msg.offset = start + part.text.length;
+      }
+    }
+  }
 }
 
 export function formatConversationDto(c) {
@@ -182,6 +220,7 @@ export function formatToolCallDto(c) {
     conversationId: c.conversation_id,
     messageId: c.message_id,
     callId: c.call_id,
+    textOffset: c.text_offset,
     serviceId: c.service_id,
     serviceName: c.service_name_snapshot,
     toolId: c.tool_id,
@@ -544,12 +583,22 @@ async function runAssistantLoop({
   let lastRound = 0;
   const loopStartAt = Date.now();
   const calcDuration = () => Math.max(0, Date.now() - loopStartAt);
+  const appendText = (delta) => {
+    accumulatedText += delta;
+    db.prepare('UPDATE messages SET content_text = ?, updated_at = ? WHERE id = ?').run(
+      accumulatedText,
+      Date.now(),
+      assistantMsgId,
+    );
+    emit?.('chat.delta', { conversationId: conversation.id, messageId: assistantMsgId, turnIndex, seq: nextSeq, delta });
+  };
 
   try {
     for (let round = 0; round < config.maxToolRounds; round += 1) {
       lastRound = round;
       const input = buildResponsesInput(conversation.id, turnIndex);
       const reqFallbackKey = genId('req');
+      const roundStart = accumulatedText.length;
 
       const resp = await callResponsesApi({
         provider,
@@ -560,24 +609,13 @@ async function runAssistantLoop({
         reasoningEffort: modelRow.supports_reasoning ? conversation.reasoning_effort || '' : '',
         stream,
         signal: controller.signal,
-        onDelta: (delta) => {
-          accumulatedText += delta;
-          db.prepare('UPDATE messages SET content_text = ?, updated_at = ? WHERE id = ?').run(
-            accumulatedText,
-            Date.now(),
-            assistantMsgId,
-          );
-          if (emit) {
-            emit('chat.delta', {
-              conversationId: conversation.id,
-              messageId: assistantMsgId,
-              turnIndex,
-              seq: nextSeq,
-              delta,
-            });
-          }
-        },
+        onDelta: appendText,
       });
+
+      // 按本轮而非整条消息判断是否收到增量，兼容流式请求返回完整 JSON 的上游。
+      if (accumulatedText.length === roundStart && resp.text) {
+        appendText(!stream && roundStart ? `\n${resp.text}` : resp.text);
+      }
 
       // 按上游请求唯一标识去重保存终态 usage
       const requestKey = resp.responseId ? `${modelRow.provider_id}:${resp.responseId}` : reqFallbackKey;
@@ -605,22 +643,6 @@ async function runAssistantLoop({
           seq: nextSeq++,
           payload: item,
         });
-      }
-
-      if (!stream && resp.text) {
-        accumulatedText = accumulatedText ? `${accumulatedText}\n${resp.text}` : resp.text;
-        db.prepare('UPDATE messages SET content_text = ?, updated_at = ? WHERE id = ?').run(
-          accumulatedText,
-          Date.now(),
-          assistantMsgId,
-        );
-      } else if (stream && !accumulatedText && resp.text) {
-        accumulatedText = resp.text;
-        db.prepare('UPDATE messages SET content_text = ?, updated_at = ? WHERE id = ?').run(
-          accumulatedText,
-          Date.now(),
-          assistantMsgId,
-        );
       }
 
       if (resp.status === 'failed') {
@@ -752,6 +774,7 @@ async function runAssistantLoop({
         const tcId = genId('tc');
         const summary = summarizeToolCall(freshAuth.service_name, freshAuth.tool_name, parsedArgs);
         const argsJson = JSON.stringify(parsedArgs);
+        const textOffset = accumulatedText.length - resp.text.length + fc.textOffset;
         const now = Date.now();
 
         if (policy === 'manual') {
@@ -759,15 +782,17 @@ async function runAssistantLoop({
             entry === 'siri'
               ? buildSiriConfirmPrompt(freshAuth.service_name, freshAuth.tool_name, parsedArgs)
               : `请确认是否执行 ${freshAuth.service_name} · ${freshAuth.tool_name}`;
+          const msgText = entry === 'siri' ? promptText : accumulatedText || webConfirmationPrompt;
           db.prepare(
-            `INSERT INTO tool_calls(id, conversation_id, message_id, turn_index, call_id, service_id, service_name_snapshot, tool_id, tool_name, summary, args_json, entry, policy, state, prompt_text, expires_at, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', 'pending', ?, ?, ?, ?)`,
+            `INSERT INTO tool_calls(id, conversation_id, message_id, turn_index, call_id, text_offset, service_id, service_name_snapshot, tool_id, tool_name, summary, args_json, entry, policy, state, prompt_text, expires_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', 'pending', ?, ?, ?, ?)`,
           ).run(
             tcId,
             conversation.id,
             assistantMsgId,
             turnIndex,
             fc.call_id,
+            entry === 'siri' || !accumulatedText ? msgText.length : textOffset,
             freshAuth.service_id,
             freshAuth.service_name,
             freshAuth.tool_id,
@@ -786,7 +811,6 @@ async function runAssistantLoop({
           const savedCall = formatToolCallDto(db.prepare('SELECT * FROM tool_calls WHERE id = ?').get(tcId));
           const usage = refreshMessageUsageSnapshot(assistantMsgId, version);
           const durationMs = calcDuration();
-          const msgText = entry === 'siri' ? promptText : accumulatedText || '请核对以下工具操作并确认是否执行。';
           db.prepare(
             `UPDATE messages SET content_text = ?, status = 'pending_confirm', status_text = '', duration_ms = ?, updated_at = ? WHERE id = ?`,
           ).run(msgText, durationMs, now, assistantMsgId);
@@ -809,14 +833,15 @@ async function runAssistantLoop({
 
         // 自动模式：直接执行已授权工具，并立即推送执行中状态到前端
         db.prepare(
-          `INSERT INTO tool_calls(id, conversation_id, message_id, turn_index, call_id, service_id, service_name_snapshot, tool_id, tool_name, summary, args_json, entry, policy, state, decision, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto', 'executing', '自动执行', ?, ?)`,
+          `INSERT INTO tool_calls(id, conversation_id, message_id, turn_index, call_id, text_offset, service_id, service_name_snapshot, tool_id, tool_name, summary, args_json, entry, policy, state, decision, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto', 'executing', '自动执行', ?, ?)`,
         ).run(
           tcId,
           conversation.id,
           assistantMsgId,
           turnIndex,
           fc.call_id,
+          textOffset,
           freshAuth.service_id,
           freshAuth.service_name,
           freshAuth.tool_id,

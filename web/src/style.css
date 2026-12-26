@@ -825,11 +825,123 @@ pre {
   overflow-wrap: anywhere;
   line-height: 1.7;
 }
-.call p {
-  margin: 6px 0;
+.call {
+  padding: 0;
+  line-height: 1.55;
 }
+.call summary {
+  padding: 11px 14px;
+  border-radius: 9px;
+  list-style: none;
+  line-height: inherit;
+}
+.call summary::-webkit-details-marker {
+  display: none;
+}
+.call summary:hover {
+  background: var(--soft);
+}
+.callIcon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--accent);
+  background: var(--tone);
+}
+.callName {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+}
+.callName b {
+  color: var(--ink);
+  font-size: 14px;
+}
+.callName code {
+  color: var(--rust);
+}
+.callHeader .chip {
+  flex: none;
+}
+.call .chip[data-state='completed'] {
+  color: var(--green);
+  background: var(--mint);
+}
+.call .chip[data-state='failed'] {
+  color: var(--red);
+  background: var(--danger);
+}
+.call details[open] .callChevron {
+  transform: rotate(180deg);
+}
+.callPreview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 4px 0 0 40px;
+}
+.callPreview .ell {
+  max-width: min(100%, 30ch);
+}
+.callPreview,
+.callDecision {
+  font-size: 12px;
+  color: var(--hint);
+}
+.callPreview b,
+.callDecision b {
+  margin-left: 4px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.callBody,
 .call .actions {
-  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding: 12px 14px;
+}
+.callBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.callSection {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.callSection .between {
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+.callSection button {
+  padding: 0 6px;
+  gap: 5px;
+  min-height: 34px;
+}
+.callSection pre {
+  padding: 10px 12px;
+  line-height: 1.65;
+  max-height: min(40vh, 360px);
+  white-space: pre-wrap;
+  scrollbar-width: thin;
+}
+@media (max-width: 540px) {
+  .callHeader {
+    gap: 7px;
+  }
+  .callPreview {
+    margin: 9px 0 0;
+  }
+  .call summary,
+  .callBody {
+    padding: 10px;
+  }
 }
 summary {
   cursor: pointer;
@@ -838,7 +950,7 @@ summary {
   line-height: 44px;
 }
 .warn,
-.call .chip.orange {
+.call .chip:is([data-state='pending'], [data-state='executing'], [data-state='unknown']) {
   color: var(--warning);
   background: var(--warning-bg);
   border-color: transparent;
@@ -966,6 +1078,87 @@ dialog[open] {
 .item small {
   display: block;
   margin-top: 1px;
+}
+.model-pop-menu {
+  width: 248px;
+}
+.model-group-title {
+  padding: 8px 10px 4px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--hint);
+}
+.model-item {
+  min-height: 38px;
+  padding: 6px 10px;
+  gap: 8px;
+  font-size: 13.5px;
+}
+.model-item.is-selected {
+  color: var(--rust);
+  font-weight: 500;
+}
+.submenu-trigger.is-open {
+  background: var(--hover);
+}
+.submenu-trigger .submenu-value {
+  display: inline;
+  margin-top: 0;
+  color: var(--hint);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.submenu-trigger > .icon:last-child {
+  color: var(--hint);
+}
+.submenu-back {
+  min-height: 40px;
+  padding: 4px 8px;
+  gap: 6px;
+  font-weight: 600;
+}
+.pop-submenu {
+  width: 212px;
+  z-index: 22;
+}
+.model-tooltip {
+  position: fixed;
+  z-index: 22;
+  width: 240px;
+  max-width: calc(100vw - 16px);
+  padding: 10px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow:
+    0 10px 32px #16162324,
+    0 2px 8px #00000010;
+  pointer-events: none;
+  display: grid;
+  gap: 5px;
+}
+.model-tooltip-title {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.model-tooltip-meta {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.model-tooltip-chips {
+  margin-top: 2px;
+  gap: 5px;
+}
+.model-tooltip-chips .chip {
+  font-size: 11px;
+  padding: 1px 7px;
+  line-height: 18px;
+}
+.model-tooltip-chips .chip.is-off {
+  opacity: 0.45;
 }
 .dhead,
 .dfoot {

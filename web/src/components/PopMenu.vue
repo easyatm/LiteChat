@@ -4,9 +4,10 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 const props = defineProps({
   title: { type: String, default: '' },
   anchorRect: { type: Object, default: null },
+  menuClass: { type: String, default: '' },
 });
 
-const emit = defineEmits(['close']);
+const emit = defineEmits(['close', 'scroll']);
 const menuEl = ref(null);
 const pos = ref({ left: 16, top: 64 });
 
@@ -49,14 +50,17 @@ onBeforeUnmount(() => {
       <div
         ref="menuEl"
         class="pop-menu"
+        :class="menuClass"
         :style="styleObj"
         role="menu"
         :aria-label="title"
         @click.stop
+        @scroll.passive="emit('scroll', $event)"
       >
         <div v-if="title" class="menuTitle">{{ title }}</div>
         <slot />
       </div>
+      <slot name="overlay" />
     </div>
   </Teleport>
 </template>

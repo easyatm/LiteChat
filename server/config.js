@@ -17,12 +17,23 @@ function parseList(value) {
     .filter(Boolean);
 }
 
+function parseCliPort() {
+  for (const arg of process.argv.slice(2)) {
+    const match = arg.match(/^--port=(\d+)$/);
+    if (match) {
+      const n = Number.parseInt(match[1], 10);
+      if (Number.isFinite(n) && n > 0 && n <= 65535) return n;
+    }
+  }
+  return 0;
+}
+
 const dataDir = path.resolve(process.env.LITECHAT_DATA_DIR || path.join(rootDir, 'data'));
 
 export const config = {
-  // 监听地址与端口：默认监听 0.0.0.0，内网可直连，同机 Nginx 连回环地址
+  // 监听地址与端口：默认监听 0.0.0.0:8420，可通过 --port 或 LITECHAT_PORT 覆盖
   host: process.env.LITECHAT_HOST || '0.0.0.0',
-  port: parsePositiveInt(process.env.LITECHAT_PORT || process.env.PORT, 8420),
+  port: parseCliPort() || parsePositiveInt(process.env.LITECHAT_PORT || process.env.PORT, 8420),
 
   // 数据区（非公开目录，严禁作为静态资源暴露）
   dataDir,

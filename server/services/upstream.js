@@ -166,7 +166,7 @@ async function consumeSseStream(bodyStream, onEvent) {
  *   responseId: string,
  *   outputItems: Array<object>,
  *   text: string,
- *   functionCalls: Array<{ call_id, name, arguments }>,
+ *   functionCalls: Array<{ call_id, name, arguments, textOffset }>,
  *   usage: object | null,
  *   status: 'completed' | 'incomplete' | 'failed',
  *   incompleteReason: string
@@ -375,12 +375,16 @@ export async function callResponsesApi({
           call_id: item.call_id || item.id || '',
           name: String(item.name || ''),
           arguments: rawArgs,
+          textOffset: textFromItems.length,
         });
       }
     }
 
-    if (!text && textFromItems) {
+    if (!text) {
       text = textFromItems;
+    } else if (text !== textFromItems) {
+      // 部分兼容端点只推送文本增量，终态缺少对应文本项，按实际收到的正文定位。
+      for (const call of functionCalls) call.textOffset = text.length;
     }
 
     logger.info('UPSTREAM', 'Responses 请求完成', {

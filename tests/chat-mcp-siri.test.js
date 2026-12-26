@@ -7,6 +7,8 @@ import test from 'node:test';
 import { WebSocket } from 'ws';
 import { config } from '../server/config.js';
 import { createLiteChatServer } from '../server/index.js';
+import { getDb } from '../server/db.js';
+import { formatToolData, previewToolArgs, splitAssistantReply } from '../web/src/lib/toolCalls.js';
 import { resetMasterKeyCache } from '../server/security/auth.js';
 
 /**
@@ -71,6 +73,23 @@ async function startMockServices() {
         Array.isArray(body.tools) &&
         body.tools.length > 0 &&
         JSON.stringify(body.input).includes('创建提醒');
+
+      if (needsTool && body.stream) {
+        const before = '我来安排📅。';
+        const after = '正在核对。';
+        const message = (text) => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] });
+        const output = [
+          message(before),
+          { type: 'function_call', call_id: 'call_web', name: body.tools[0].name, arguments: '{"title":"周会"}' },
+          message(after),
+        ];
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        for (const delta of [before, after]) {
+          res.write(`event: response.output_text.delta\ndata: ${JSON.stringify({ delta })}\n\n`);
+        }
+        res.end(`event: response.completed\ndata: ${JSON.stringify({ response: { id: 'resp_web', output } })}\n\n`);
+        return;
+      }
 
       if (needsTool) {
         const toolName = body.tools[0].name;
@@ -189,6 +208,21 @@ async function startMockServices() {
     close: () => new Promise((resolve) => mockServer.close(resolve)),
   };
 }
+
+test('工具卡片保留首部、连续调用和多轮正文的先后顺序', () => {
+  const toolCalls = [0, 0, 3].map((textOffset, i) => ({ id: `tc${i}`, textOffset }));
+  const parts = splitAssistantReply({ text: '继续。完成。', toolCalls });
+  assert.deepEqual(parts.map((part) => part.call?.id || part.text), ['tc0', 'tc1', '继续。', 'tc2', '完成。']);
+});
+
+test('MCP 参数预览保留零和布尔值，详情缩进 JSON，非 JSON 和截断内容保持原样', () => {
+  assert.deepEqual(previewToolArgs({ query: '', count: 0, enabled: false }), [
+    { key: 'count', value: '0' },
+    { key: 'enabled', value: 'false' },
+  ]);
+  assert.equal(formatToolData('[{"state":"15.4"}]'), '[\n  {\n    "state": "15.4"\n  }\n]');
+  for (const raw of ['第一行\n<第二行>', '{"state":…（结果已截断）']) assert.equal(formatToolData(raw), raw);
+});
 
 test('端到端：鉴权隔离、双入口助手绑定、删除只读、Siri 纯文本确认与请求去重', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'litechat-e2e-'));
@@ -532,6 +566,7 @@ test('端到端：鉴权隔离、双入口助手绑定、删除只读、Siri 纯
     const assistantWithDur = siriDetail.messages.find((m) => m.role === 'assistant');
     assert.equal(typeof assistantWithDur.durationMs, 'number');
     assert.ok(assistantWithDur.durationMs >= 0);
+    assert.equal(assistantWithDur.toolCalls[0].textOffset, assistantWithDur.text.length);
 
     // 省略 request_id 也应正常对话并返回 200 纯文本
     const siriNoReqId = await fetch(`${base}/api/shortcut/chat`, {
@@ -606,6 +641,22 @@ test('端到端：鉴权隔离、双入口助手绑定、删除只读、Siri 纯
     assert.equal(autoToolEvents[1].data.toolCall.state, 'completed');
     assert.ok(autoToolEvents[1].data.toolCall.resultText.includes('周会'));
     assert.ok(autoToolEvents[0].data.messageId, 'tool.result 必须携带 messageId');
+    const { conversationId, messageId, toolCall } = autoToolEvents[1].data;
+    assert.equal(autoToolEvents[0].data.toolCall.textOffset, '我来安排📅。'.length);
+    const streamed = autoEvents.filter((e) => e.event === 'chat.delta').map((e) => e.data.delta).join('');
+    assert.equal(streamed, '我来安排📅。正在核对。已按你的要求完成提醒处理。');
+    assert.equal(autoEvents.at(-1).data.text, streamed);
+    const visibleParts = (msg) => splitAssistantReply(msg).map((part) => part.call?.id || part.text);
+    const expected = ['我来安排📅。', toolCall.id, '正在核对。已按你的要求完成提醒处理。'];
+    assert.deepEqual(visibleParts({ text: streamed, toolCalls: [toolCall] }), expected);
+    const loadReply = async () => {
+      const detail = await fetch(`${base}/api/chats/${conversationId}`, { headers: authHeaders }).then((r) => r.json());
+      return detail.messages.find((m) => m.id === messageId);
+    };
+    assert.deepEqual(visibleParts(await loadReply()), expected);
+    // 模拟升级前未记录工具位置的历史消息。
+    getDb().prepare('UPDATE tool_calls SET text_offset = NULL WHERE id = ?').run(toolCall.id);
+    assert.deepEqual(visibleParts(await loadReply()), expected);
 
     // 4. 删除助手 B：解除 Siri 绑定，保留网页默认助手 A；旧 Siri 会话返回 409，新 Siri 会话返回 503
     const delB = await fetch(`${base}/api/settings/agents/${agentB.id}`, {

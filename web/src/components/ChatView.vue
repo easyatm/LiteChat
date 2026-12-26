@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AgentFace from './AgentFace.vue';
 import Icon from './Icon.vue';
 import PopMenu from './PopMenu.vue';
+import ToolCallCard from './ToolCallCard.vue';
 import { apiRequest } from '../lib/api.js';
 import {
   copyToClipboard,
@@ -12,13 +13,12 @@ import {
   policyLabels,
   reasoningEffortLabels,
   reasoningEffortOptions,
-  toolStateLabels,
 } from '../lib/format.js';
+import { splitAssistantReply } from '../lib/toolCalls.js';
 import { parseMarkdownBlocks } from '../lib/markdown.js';
 import {
   activePendingToolCall,
   allModels,
-  confirmToolCall,
   currentModel,
   getAgentAuthorizedTools,
   getModelLabel,
@@ -48,9 +48,22 @@ const dockHeight = ref(150);
 // 弹窗菜单锚点
 const agentMenuRect = ref(null);
 const modelMenuRect = ref(null);
-const reasoningMenuRect = ref(null);
 const toolMenuRect = ref(null);
 const moreMenuRect = ref(null);
+
+// 模型菜单交互状态（悬浮详情、思考深度二级菜单、移动端视图切换）
+const modelMenuView = ref('models'); // 'models' | 'reasoning'
+const hoveredModelInfo = ref(null);
+const modelTooltipEl = ref(null);
+const modelTooltipPos = ref({ left: 0, top: 0 });
+const reasoningSubmenuOpen = ref(false);
+const reasoningSubmenuEl = ref(null);
+const reasoningSubmenuPos = ref({ left: 0, top: 0 });
+const isMobileModelSheet = ref(false);
+let submenuCloseTimer = null;
+
+const canHoverMedia = window.matchMedia('(hover: hover) and (min-width: 681px)');
+const mobileSheetMedia = window.matchMedia('(max-width: 680px)');
 
 // 语音识别状态
 const isRecording = ref(false);
@@ -186,7 +199,7 @@ watch(
 );
 
 watch(
-  () => state.messages.at(-1)?.text,
+  [() => state.messages.at(-1)?.text, () => state.messages.at(-1)?.toolCalls?.length],
   async () => {
     if (nearBottom()) {
       await nextTick();
@@ -235,8 +248,110 @@ function pickAgent(agent) {
   state.selectedReasoningEffort = agent.reasoningEffort || '';
 }
 
+function cancelCloseSubmenu() {
+  clearTimeout(submenuCloseTimer);
+  submenuCloseTimer = null;
+}
+
+function scheduleCloseSubmenu() {
+  cancelCloseSubmenu();
+  submenuCloseTimer = setTimeout(() => {
+    reasoningSubmenuOpen.value = false;
+  }, 160);
+}
+
+function closeModelMenu() {
+  cancelCloseSubmenu();
+  modelMenuRect.value = null;
+  modelMenuView.value = 'models';
+  hoveredModelInfo.value = null;
+  reasoningSubmenuOpen.value = false;
+}
+
+function isCurrentModelItem(providerId, modelId) {
+  return Boolean(
+    currentModel.value &&
+      currentModel.value.providerId === providerId &&
+      currentModel.value.modelId === modelId,
+  );
+}
+
+function computeSidePos(menuRect, itemRect, panelW, panelH, gap = 6) {
+  const rightSpace = window.innerWidth - menuRect.right - gap - 8;
+  const leftSpace = menuRect.left - gap - 8;
+  let left = menuRect.right + gap;
+  if (rightSpace < panelW && leftSpace >= panelW) {
+    left = menuRect.left - panelW - gap;
+  } else if (rightSpace < panelW) {
+    left = Math.max(8, window.innerWidth - panelW - 8);
+  }
+  const top = Math.max(8, Math.min(window.innerHeight - panelH - 8, itemRect.top - 6));
+  return { left, top };
+}
+
+async function onModelHover(event, model, provider) {
+  if (!canHoverMedia.matches) return;
+  cancelCloseSubmenu();
+  reasoningSubmenuOpen.value = false;
+  const itemEl = event.currentTarget;
+  const menuEl = itemEl?.closest('.pop-menu');
+  if (!itemEl || !menuEl) return;
+  const menuRect = menuEl.getBoundingClientRect();
+  const itemRect = itemEl.getBoundingClientRect();
+  hoveredModelInfo.value = { model, provider };
+  modelTooltipPos.value = computeSidePos(menuRect, itemRect, 240, 128, 8);
+  await nextTick();
+  if (!hoveredModelInfo.value || !modelTooltipEl.value) return;
+  const w = modelTooltipEl.value.offsetWidth || 240;
+  const h = modelTooltipEl.value.offsetHeight || 128;
+  modelTooltipPos.value = computeSidePos(menuRect, itemRect, w, h, 8);
+}
+
+function onModelLeave() {
+  hoveredModelInfo.value = null;
+}
+
+async function openReasoningSubmenu(event) {
+  cancelCloseSubmenu();
+  hoveredModelInfo.value = null;
+  if (mobileSheetMedia.matches) {
+    modelMenuView.value = 'reasoning';
+    return;
+  }
+  const itemEl = event.currentTarget;
+  const menuEl = itemEl?.closest('.pop-menu');
+  if (!itemEl || !menuEl) return;
+  const menuRect = menuEl.getBoundingClientRect();
+  const itemRect = itemEl.getBoundingClientRect();
+  reasoningSubmenuOpen.value = true;
+  reasoningSubmenuPos.value = computeSidePos(menuRect, itemRect, 210, 280, 4);
+  await nextTick();
+  if (!reasoningSubmenuOpen.value || !reasoningSubmenuEl.value) return;
+  const w = reasoningSubmenuEl.value.offsetWidth || 210;
+  const h = reasoningSubmenuEl.value.offsetHeight || 280;
+  reasoningSubmenuPos.value = computeSidePos(menuRect, itemRect, w, h, 4);
+}
+
+function onReasoningTriggerEnter(event) {
+  if (!canHoverMedia.matches) return;
+  openReasoningSubmenu(event);
+}
+
+function onReasoningTriggerClick(event) {
+  if (mobileSheetMedia.matches) {
+    modelMenuView.value = 'reasoning';
+    return;
+  }
+  if (reasoningSubmenuOpen.value) {
+    cancelCloseSubmenu();
+    reasoningSubmenuOpen.value = false;
+  } else {
+    openReasoningSubmenu(event);
+  }
+}
+
 async function pickReasoningEffort(value) {
-  reasoningMenuRect.value = null;
+  closeModelMenu();
   if (value === state.selectedReasoningEffort) return;
   if (state.activeChat) {
     try {
@@ -259,11 +374,16 @@ function openModelMenu(event) {
     handleAgentBtnClick(event);
     return;
   }
+  cancelCloseSubmenu();
+  modelMenuView.value = 'models';
+  hoveredModelInfo.value = null;
+  reasoningSubmenuOpen.value = false;
+  isMobileModelSheet.value = mobileSheetMedia.matches;
   modelMenuRect.value = event.currentTarget.getBoundingClientRect();
 }
 
 async function pickModel(model) {
-  modelMenuRect.value = null;
+  closeModelMenu();
   if (
     currentModel.value &&
     currentModel.value.providerId === model.providerId &&
@@ -535,6 +655,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  cancelCloseSubmenu();
   stopVoice();
   resizeObserver?.disconnect();
 });
@@ -703,9 +824,10 @@ onBeforeUnmount(() => {
               </div>
 
               <div class="answer">
-                <div class="prose">
-                  <template v-if="msg.text">
-                    <template v-for="(blk, bi) in parseMarkdownBlocks(msg.text)" :key="bi">
+                <template v-for="part in splitAssistantReply(msg)" :key="part.key">
+                  <ToolCallCard v-if="part.call" :call="part.call" @copy="copyText" />
+                  <div v-else class="prose">
+                    <template v-for="(blk, bi) in parseMarkdownBlocks(part.text)" :key="bi">
                       <span v-if="blk.type === 'text'" v-html="blk.html"></span>
                       <div v-else class="codeBox">
                         <div class="between">
@@ -717,9 +839,9 @@ onBeforeUnmount(() => {
                         <pre>{{ blk.code }}</pre>
                       </div>
                     </template>
-                  </template>
-                  <span v-else-if="msg.status === 'running'" class="muted">正在思考…</span>
-                </div>
+                  </div>
+                </template>
+                <span v-if="msg.status === 'running' && !msg.text && !msg.toolCalls?.length" class="muted">正在思考…</span>
 
                 <!-- 助手生成的文件 -->
                 <div v-if="msg.files && msg.files.length" class="row wrap messageFiles">
@@ -735,48 +857,6 @@ onBeforeUnmount(() => {
                       <span class="ell">{{ file.name }}</span>
                     </template>
                   </button>
-                </div>
-
-                <!-- 工具调用卡片 -->
-                <div v-for="tc in msg.toolCalls || []" :key="tc.id" class="call">
-                  <div class="between wrap">
-                    <b>
-                      <Icon name="tools" :size="17" />
-                      {{ tc.serviceName }} · {{ tc.toolName }}
-                    </b>
-                    <span
-                      class="chip"
-                      :class="tc.state === 'pending' || tc.state === 'executing' ? 'orange' : tc.state === 'completed' ? 'on' : ''"
-                    >
-                      {{ toolStateLabels[tc.state] || tc.state }}
-                    </span>
-                  </div>
-                  <p>{{ tc.summary }}</p>
-                  <details>
-                    <summary>操作详情</summary>
-                    <div class="info prose">
-参数：{{ tc.argsRaw }}<template v-if="tc.decision">
-授权判断：{{ tc.decision }}</template><template v-if="tc.userAnswerText">
-用户回答：{{ tc.userAnswerText }}</template><template v-if="tc.resultText">
-结果：{{ tc.resultText }}</template>
-                    </div>
-                  </details>
-                  <div v-if="tc.state === 'pending' && !isActiveReadOnly" class="actions">
-                    <button
-                      class="primary"
-                      :disabled="!state.online"
-                      @click.stop="confirmToolCall(tc.id, true)"
-                    >
-                      同意执行
-                    </button>
-                    <button
-                      class="btn"
-                      :disabled="!state.online"
-                      @click.stop="confirmToolCall(tc.id, false)"
-                    >
-                      拒绝
-                    </button>
-                  </div>
                 </div>
 
                 <div v-if="msg.statusText" class="status">{{ msg.statusText }}</div>
@@ -964,17 +1044,6 @@ onBeforeUnmount(() => {
                   </span>
                   <Icon name="chev" :size="15" />
                 </button>
-                <button
-                  v-if="currentModel && currentModel.supportsReasoning !== false"
-                  class="tool"
-                  id="reasoning"
-                  :aria-label="`思考深度：${reasoningEffortLabels[state.selectedReasoningEffort] || '默认'}`"
-                  :title="`思考深度：${reasoningEffortLabels[state.selectedReasoningEffort] || '默认'}`"
-                  @click="reasoningMenuRect = $event.currentTarget.getBoundingClientRect()"
-                >
-                  <span>思考·{{ reasoningEffortLabels[state.selectedReasoningEffort] || '默认' }}</span>
-                  <Icon name="chev" :size="14" />
-                </button>
               </div>
 
               <div class="row">
@@ -1061,65 +1130,153 @@ onBeforeUnmount(() => {
       </button>
     </PopMenu>
 
-    <!-- 模型选择菜单 -->
+    <!-- 模型选择菜单（简洁列表、悬浮显示详情、二级菜单配置思考深度） -->
     <PopMenu
       v-if="modelMenuRect"
-      title="选择模型"
+      :title="modelMenuView === 'reasoning' ? '' : '选择模型'"
+      menu-class="model-pop-menu"
       :anchor-rect="modelMenuRect"
-      @close="modelMenuRect = null"
+      @close="closeModelMenu"
+      @scroll="onModelLeave"
     >
-      <template v-for="p in state.providers" :key="p.id">
-        <div class="menuTitle">{{ p.name }}</div>
+      <!-- 移动端二级菜单视图：思考深度 -->
+      <template v-if="isMobileModelSheet && modelMenuView === 'reasoning'">
+        <button class="item submenu-back" @click="modelMenuView = 'models'">
+          <Icon name="back" :size="17" />
+          <span class="grow">思考深度</span>
+        </button>
+        <div class="line"></div>
         <button
-          v-for="m in p.models"
-          :key="`${p.id}::${m.modelId}`"
-          class="item"
-          @click="pickModel({ ...m, providerName: p.name })"
+          v-for="opt in reasoningEffortOptions"
+          :key="opt.value || 'default'"
+          class="item model-item"
+          @click="pickReasoningEffort(opt.value)"
         >
-          <Icon name="server" :size="19" />
-          <span class="grow">
-            {{ m.modelId }}
-            <small>
-              {{ ['文本', m.supportsVision && '图片', m.supportsTools && '工具', m.supportsReasoning !== false && '思考'].filter(Boolean).join(' · ') }}
-            </small>
-          </span>
-          <span
-            v-if="currentModel && currentModel.providerId === p.id && currentModel.modelId === m.modelId"
-            class="check"
-          >
-            <Icon name="check" :size="17" />
+          <span class="grow">{{ opt.label }}</span>
+          <span v-if="state.selectedReasoningEffort === opt.value" class="check">
+            <Icon name="check" :size="16" />
           </span>
         </button>
       </template>
-      <div v-if="!allModels.length" class="notice">尚未配置任何模型，请先添加上游与模型。</div>
-      <div class="line"></div>
-      <button
-        class="item"
-        @click="modelMenuRect = null; state.settingsTab = 'models'; state.settingsOpen = true"
-      >
-        <Icon name="settings" :size="19" />
-        <span class="grow">管理上游与模型</span>
-      </button>
-    </PopMenu>
 
-    <!-- 思考深度选择菜单 -->
-    <PopMenu
-      v-if="reasoningMenuRect"
-      title="思考深度"
-      :anchor-rect="reasoningMenuRect"
-      @close="reasoningMenuRect = null"
-    >
-      <button
-        v-for="opt in reasoningEffortOptions"
-        :key="opt.value || 'default'"
-        class="item"
-        @click="pickReasoningEffort(opt.value)"
-      >
-        <span class="grow">{{ opt.label }}</span>
-        <span v-if="state.selectedReasoningEffort === opt.value" class="check">
-          <Icon name="check" :size="17" />
-        </span>
-      </button>
+      <!-- 主模型列表 -->
+      <template v-else>
+        <template v-for="p in state.providers" :key="p.id">
+          <template v-if="p.models && p.models.length">
+            <div class="menuTitle model-group-title">{{ p.name }}</div>
+            <button
+              v-for="m in p.models"
+              :key="`${p.id}::${m.modelId}`"
+              class="item model-item"
+              :class="{ 'is-selected': isCurrentModelItem(p.id, m.modelId) }"
+              @mouseenter="onModelHover($event, m, p)"
+              @mouseleave="onModelLeave"
+              @focus="onModelHover($event, m, p)"
+              @blur="onModelLeave"
+              @click="pickModel({ ...m, providerName: p.name })"
+            >
+              <span class="grow ell">{{ m.modelId }}</span>
+              <span
+                v-if="isCurrentModelItem(p.id, m.modelId)"
+                class="check"
+              >
+                <Icon name="check" :size="16" />
+              </span>
+            </button>
+          </template>
+        </template>
+        <div v-if="!allModels.length" class="notice">尚未配置任何模型，请先添加上游与模型。</div>
+
+        <template v-if="currentModel && currentModel.supportsReasoning !== false">
+          <div class="line"></div>
+          <button
+            class="item model-item submenu-trigger"
+            :class="{ 'is-open': reasoningSubmenuOpen }"
+            aria-haspopup="menu"
+            :aria-expanded="reasoningSubmenuOpen"
+            @mouseenter="onReasoningTriggerEnter"
+            @mouseleave="scheduleCloseSubmenu"
+            @click="onReasoningTriggerClick"
+          >
+            <Icon name="bulb" :size="17" />
+            <span class="grow">思考深度</span>
+            <small class="submenu-value">{{ reasoningEffortLabels[state.selectedReasoningEffort] || '默认' }}</small>
+            <Icon name="right" :size="15" />
+          </button>
+        </template>
+      </template>
+
+      <template #overlay>
+        <!-- 桌面端鼠标悬浮模型详情卡片 -->
+        <div
+          v-if="hoveredModelInfo && !reasoningSubmenuOpen && !isMobileModelSheet"
+          ref="modelTooltipEl"
+          class="model-tooltip"
+          :style="{ left: `${modelTooltipPos.left}px`, top: `${modelTooltipPos.top}px` }"
+          role="tooltip"
+        >
+          <div class="model-tooltip-title">
+            {{ hoveredModelInfo.model.displayName || hoveredModelInfo.model.modelId }}
+          </div>
+          <div
+            v-if="hoveredModelInfo.model.displayName && hoveredModelInfo.model.displayName !== hoveredModelInfo.model.modelId"
+            class="model-tooltip-meta"
+          >
+            ID：{{ hoveredModelInfo.model.modelId }}
+          </div>
+          <div class="model-tooltip-meta">
+            上游：{{ hoveredModelInfo.provider.name }}
+          </div>
+          <div class="chips model-tooltip-chips">
+            <span class="chip on">文本</span>
+            <span class="chip" :class="hoveredModelInfo.model.supportsVision ? 'on' : 'is-off'">
+              图片
+            </span>
+            <span class="chip" :class="hoveredModelInfo.model.supportsTools ? 'on' : 'is-off'">
+              工具
+            </span>
+            <span class="chip" :class="hoveredModelInfo.model.supportsReasoning !== false ? 'on' : 'is-off'">
+              思考
+            </span>
+          </div>
+          <div
+            v-if="
+              isCurrentModelItem(hoveredModelInfo.provider.id, hoveredModelInfo.model.modelId) &&
+              hoveredModelInfo.model.supportsReasoning !== false
+            "
+            class="model-tooltip-meta"
+          >
+            思考深度：{{ reasoningEffortLabels[state.selectedReasoningEffort] || '默认' }}
+          </div>
+        </div>
+
+        <!-- 桌面端思考深度二级菜单 -->
+        <div
+          v-if="reasoningSubmenuOpen && !isMobileModelSheet"
+          ref="reasoningSubmenuEl"
+          class="pop-menu pop-submenu"
+          :style="{ left: `${reasoningSubmenuPos.left}px`, top: `${reasoningSubmenuPos.top}px` }"
+          role="menu"
+          aria-label="思考深度"
+          @click.stop
+          @mouseenter="cancelCloseSubmenu"
+          @mouseleave="scheduleCloseSubmenu"
+        >
+          <div class="menuTitle">思考深度</div>
+          <button
+            v-for="opt in reasoningEffortOptions"
+            :key="opt.value || 'default'"
+            class="item model-item"
+            :class="{ 'is-selected': state.selectedReasoningEffort === opt.value }"
+            @click="pickReasoningEffort(opt.value)"
+          >
+            <span class="grow">{{ opt.label }}</span>
+            <span v-if="state.selectedReasoningEffort === opt.value" class="check">
+              <Icon name="check" :size="16" />
+            </span>
+          </button>
+        </div>
+      </template>
     </PopMenu>
 
     <!-- 工具菜单 -->

@@ -10,8 +10,8 @@ LiteChat 是个人自用的单账号 AI 对话应用（Vue 3 + Vite 网页/PWA�
 
 ## 工程文件职责
 
-- `package.json`：根工程配置与脚本（`dev:server`、`dev:web`、`build`、`start`、`test`）。运行要求 Node.js >= 22.5（使用内置 `node:sqlite`）。
-- `vite.config.js`：Vite 构建配置，前端根目录为 `web/`，构建输出到 `web/dist/`，开发态监听 `https://0.0.0.0:8421`（加载 `E:\备忘信息\ssl证书文件\server.crt` 与 `server.key`，缺失时回退 HTTP，支持 `VITE_SSL_CERT`/`VITE_SSL_KEY` 覆盖）并代理 `/api` 与 `/ws` 到 `127.0.0.1:8420`；线上后端默认监听 `0.0.0.0:8420`。
+- `package.json`：根工程配置与脚本（`dev:server` 使用 `--port=8421`、`dev:web` 监听 `8420`、`build`、`start` 默认监听 `8420`、`test`）。运行要求 Node.js >= 22.5（使用内置 `node:sqlite`）。
+- `vite.config.js`：Vite 构建配置，前端根目录为 `web/`，构建输出到 `web/dist/`，开发态监听 `http://0.0.0.0:8420`（`allowedHosts: true` 允许所有域名访问）并代理 `/api` 与 `/ws` 到 `127.0.0.1:8421`；发布版后端 `npm start` 默认监听 `0.0.0.0:8420`。
 
 ### 后端 (`server/`)
 
@@ -28,7 +28,7 @@ LiteChat 是个人自用的单账号 AI 对话应用（Vue 3 + Vite 网页/PWA�
 - `server/services/files.js`：独立会话工作目录 `data/workspaces/<conversationId>/{uploads,outputs,tools}/`、草稿暂存 `data/drafts/`、真实路径与符号链接边界防护、归档、按会话/来源/关键词/游标分页查询与目录清理。
 - `server/services/upstream.js`：OpenAI Responses API 适配器（`GET /models`、`POST /responses` 流式 SSE 与 JSON 解析、终态 `usage` 提取、错误脱敏、中止与超时）。
 - `server/services/mcp.js`：MCP 客户端管理，支持本机 `stdio` 受管子进程（`shell: false`、最小隔离环境变量）与远程 Streamable HTTP（JSON/SSE 双支持），使用 Ajv 校验工具输入 schema 并限制结果大小。
-- `server/services/chat.js`：网页与 Siri 共用的会话调度器。维护同会话串行锁、双入口独立绑定、结构化 `response_items` 回放、工具唯一名称映射与授权重检、SQLite 条件更新一次性消费确认、Siri 辅助模型严格三分类意图判断、删除助手原子化置只读与失效待确认。
+- `server/services/chat.js`：网页与 Siri 共用的会话调度器。维护同会话串行锁、双入口独立绑定、结构化 `response_items` 回放、工具唯一名称映射与授权重检、SQLite 条件更新一次性消费确认、Siri 辅助模型严格三分类意图判断、删除助手原子化置只读与失效待确认。工具 DTO 的 `textOffset` 为调用在本条助手正文中的 UTF-16 偏移量，由 `upstream.js` 按输出项顺序定位并累加前轮正文，存入 `tool_calls.text_offset`；旧记录按 `response_items` 恢复。
 - `server/ws.js`：同端口 `/ws` 实时通道，升级前独立执行 Host/Origin 校验与来源/Cookie 认证；处理 `chat.send`、`chat.regenerate`、`chat.stop`、`tool.confirm`、`chat.resume` 并支持按会话撤销连接。
 - `server/routes/middleware.js`：请求上下文挂载、网页认证拦截、CSRF 与自定义头校验、脚本 Token 认证（响应始终为 UTF-8 纯文本且拒绝浏览器跨站）。
 - `server/routes/auth.js`：`/api/auth/*`（状态、登录、退出、首次设密/改密、脚本 Token 读取 `GET /token` / 创建轮换 `POST /token` / 撤销 `DELETE /token`（同时保存摘要供校验及 AES-256-GCM 密文供配置页直接查看）、脱敏审计日志）。
@@ -42,13 +42,15 @@ LiteChat 是个人自用的单账号 AI 对话应用（Vue 3 + Vite 网页/PWA�
 - `web/index.html`、`web/public/manifest.json`、`web/public/sw.js`、`web/public/icon.svg`：应用入口与 PWA 资源。`sw.js` 仅缓存静态应用外壳，严禁缓存 `/api/`、`/ws`、对话和文件。
 - `web/src/main.js`、`web/src/style.css`：Vue 3 启动入口与主题样式（默认深色石墨灰 + 薄荷青，浅色冷灰 + 深青）。
 - `web/src/lib/`：`icons.js`（24px 线性 SVG 路径与助手图标）、`markdown.js`（先转义 HTML 的安全 Markdown 与简单 CSV 解析）、`format.js`（大小/时间/用量/地址预览）、`api.js`（携带 CSRF 与请求标识的 HTTP 封装）、`ws.js`（自动重连 WebSocket 客户端）、`store.js`（响应式状态管理与事件分发）。
-- `web/src/components/`：`App.vue` 主壳、`Sidebar.vue` 历史栏、`ChatView.vue` 对话与输入框/思考深度/Token 用量与 AI 处理耗时/工具确认/语音、`FileWorkspace.vue` 全页资料空间与对话文件、`SettingsModal.vue` 五组设置（密钥、凭据及非登录密码均用 `type="text"` + CSS 遮罩并带眼睛图标查看与清空保存即删除；MCP 列表与助手授权中的 MCP 服务均默认折叠点击展开，工具启用/禁用使用复选框、按工具名快速过滤、按过滤范围全选、展示描述、添加时可测试与探测工具，助手授权列表不显示已禁用工具）、`LoginView.vue` 登录页、`SearchModal.vue` 跨来源搜索、`PopMenu.vue` 弹出菜单、`Icon.vue`、`AgentFace.vue`。
+- `web/src/components/`：`App.vue` 主壳、`Sidebar.vue` 历史栏、`ChatView.vue` 对话与输入框（模型菜单保持简洁列表、悬浮显示模型详情、不含“管理上游与模型”入口，思考深度置于模型菜单二级菜单）/Token 用量与 AI 处理耗时/工具确认/语音、`FileWorkspace.vue` 全页资料空间与对话文件、`SettingsModal.vue` 五组设置（密钥、凭据及非登录密码均用 `type="text"` + CSS 遮罩并带眼睛图标查看与清空保存即删除；MCP 列表与助手授权中的 MCP 服务均默认折叠点击展开，工具启用/禁用使用复选框、按工具名快速过滤、按过滤范围全选、展示描述、添加时可测试与探测工具，助手授权列表不显示已禁用工具）、`LoginView.vue` 登录页、`SearchModal.vue` 跨来源搜索、`PopMenu.vue` 弹出菜单（支持 `menuClass`、`scroll` 事件与 `overlay` 插槽用于悬浮详情和二级菜单）、`Icon.vue`、`AgentFace.vue`。
+
+- `web/src/lib/toolCalls.js`：按 `textOffset` 拆分助手正文与调用卡片、预览参数、格式化工具数据。`web/src/components/ToolCallCard.vue`：展示调用状态、可折叠详情与确认操作，工具数据仅作纯文本显示。
 
 ### 测试 (`tests/`)
 
 - `tests/access-auth.test.js`：来源判定、代理头兜底、Origin 校验、密码慢哈希、密钥加密、登录与 Token 独立限流。
 - `tests/url-usage-files.test.js`：上游路径规则、Token 用量口径、图片魔数与 UTF-8 校验、工作目录隔离与同名附件不覆盖。
-- `tests/chat-mcp-siri.test.js`：模拟上游 Responses API 与 MCP HTTP 服务的端到端测试（鉴权隔离、双入口绑定、删除只读、Siri 纯文本确认流程、请求去重）。
+- `tests/chat-mcp-siri.test.js`：工具卡片格式化与顺序、模拟上游 Responses API 与 MCP HTTP 服务的端到端测试（流式输出与历史回放、鉴权隔离、双入口绑定、删除只读、Siri 纯文本确认流程、请求去重）。
 
 ## 跨模块约束
 

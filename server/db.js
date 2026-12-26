@@ -165,6 +165,7 @@ CREATE TABLE IF NOT EXISTS tool_calls (
   message_id TEXT NOT NULL,
   turn_index INTEGER NOT NULL,
   call_id TEXT NOT NULL,
+  text_offset INTEGER,
   service_id TEXT,
   service_name_snapshot TEXT NOT NULL,
   tool_id TEXT,
@@ -302,6 +303,8 @@ function migrateSchema(db) {
   ensureColumn('mcp_tools', 'enabled', 'INTEGER NOT NULL DEFAULT 1');
   // 助手消息 AI 处理耗时（毫秒）
   ensureColumn('messages', 'duration_ms', 'INTEGER');
+  // 工具在助手正文中的插入位置，旧记录从结构化输出恢复
+  ensureColumn('tool_calls', 'text_offset', 'INTEGER');
 }
 
 /**
