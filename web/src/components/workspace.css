@@ -11,6 +11,7 @@
 .explorer,.ide-ai { position:relative;flex:none;background:var(--side);border-right:1px solid var(--line);overflow:visible;max-width:32% }
 .ide-ai { border-left:1px solid var(--line);border-right:0;max-width:48%;background:var(--bg) }
 .ide-ai main { width:100%;min-height:0;position:relative;overflow:hidden;flex:1;--width:100% }
+.ide-ai #messages { scrollbar-gutter:stable }
 .ide-ai .top { padding:0 10px;height:48px;min-height:48px }
 .ide-ai .center { width:100%;padding-inline:12px }
 .ide-ai .welcome .center { margin: auto 0 0; padding-bottom:0 }
@@ -21,7 +22,7 @@
 .ide-ai .top .choices { min-width:0 }
 .ide-ai .composeBar .ico { width:36px }
 .ide-ai #send { margin-left:2px }
-.explorer .search-hits { overflow:auto;max-height:32%;border-top:1px solid var(--line) }
+.explorer .search-hits { overflow:auto;scrollbar-gutter:stable;max-height:32%;border-top:1px solid var(--line) }
 .explorer .search-hits button { width:100%;display:block;text-align:left;padding:6px;color:var(--muted) }
 .explorer .search-hits button:hover { background:var(--hover) }
 .ide-ai .welcome .stage { min-height:0 }
@@ -32,7 +33,7 @@
 .explorer .tree-tools { justify-content:space-between;gap:1px }
 .explorer #fileSearch { flex:1;min-width:0;height:32px;min-height:32px;font-size:13px }
 .tree-row:has(.path-input) .ico,.tree-row:has([title="确认移入回收站"]) .ico { opacity:1 }
-.tree-scroll,.timeline { min-height:0;overflow:auto;padding:4px;flex:1 }
+.tree-scroll,.timeline { min-height:0;overflow:auto;scrollbar-gutter:stable;padding:4px;flex:1 }
 .timeline { flex:0 1 32%;border-top:1px solid var(--line);font-size:12px }
 .timeline small,.ide-status,.ide-empty { color:var(--muted) }
 .tree-name { text-align:left;justify-content:flex-start;flex:1;min-height:33px;padding:5px 6px;gap:7px;max-width:100% }
@@ -49,7 +50,7 @@
 .file-tabs button:first-child { min-width:0;padding:7px 0 }
 .ide-status { background:var(--side);padding:5px 10px;font-size:12px;border-top:1px solid var(--line) }
 .editor-pane iframe { border:0;flex:1;width:100%;background:white }
-.ide-preview { overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:24px;line-height:1.7;font-size:15px }
+.ide-preview { overflow:auto;scrollbar-gutter:stable;white-space:pre-wrap;overflow-wrap:anywhere;padding:24px;line-height:1.7;font-size:15px }
 .ide-preview td { padding:4px 10px;border:1px solid var(--line) }
 .workspace-image { max-width:100%;max-height:100%;object-fit:contain }
 .image-diff { display:flex;min-height:0 }

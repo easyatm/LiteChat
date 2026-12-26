@@ -837,7 +837,7 @@ function handleDeleteMcp(s) {
 const shortcutGuideOpen = ref(false);
 const scriptTokenValue = ref('');
 const scriptTokenLoading = ref(false);
-const showScriptToken = ref(true);
+const showScriptToken = ref(false);
 const passwordForm = ref({
   currentPassword: '',
   newPassword: '',
@@ -946,7 +946,7 @@ async function handleIssueToken() {
     state.tokenConfigured = true;
     state.tokenCreatedAt = res.createdAt;
     scriptTokenValue.value = res.token || '';
-    showScriptToken.value = true;
+    showScriptToken.value = false;
     showToast('脚本 Token 已生成');
     if (state.settingsTab === 'security') loadAudit();
   } catch (err) {

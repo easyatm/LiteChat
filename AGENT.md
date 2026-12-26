@@ -45,14 +45,14 @@ LiteChat 是个人自用的单账号 AI 对话应用（Vue 3 + Vite 网页/PWA�
 ### 前端 (`web/`)
 
 - `web/index.html`、`web/public/manifest.json`、`web/public/sw.js`、`web/public/icon.svg`：应用入口与 PWA 资源。`sw.js` 仅缓存静态应用外壳，严禁缓存 `/api/`、`/ws`、对话和文件。
-- `web/src/main.js`、`web/src/style.css`：Vue 3 启动入口与主题样式（默认深色石墨灰 + 薄荷青，浅色冷灰 + 深青）。
+- `web/src/main.js`、`web/src/style.css`：Vue 3 启动入口与主题样式（默认深色石墨灰 + 薄荷青，浅色冷灰 + 深青；各主滚动容器统一配置 `scrollbar-gutter: stable` / `both-edges` 防止滚动条显隐引起内容跳动）。
 - `web/src/lib/`：`icons.js`（24px 线性 SVG 路径与助手图标）、`markdown.js`（先转义 HTML 的安全 Markdown 与简单 CSV 解析）、`format.js`（大小/时间/用量/地址预览）、`api.js`（携带 CSRF 与请求标识的 HTTP 封装）、`ws.js`（自动重连 WebSocket 客户端）、`store.js`（响应式状态管理与事件分发）。
 - `web/src/App.vue` 主壳；`web/src/components/`：`Sidebar.vue` 项目和历史栏（左下角个人空间菜单内置深色模式滑块开关）、`ChatView.vue` 对话与输入框（顶栏不显示主题切换与三点更多菜单；模型菜单保持简洁列表、悬浮显示模型详情、不含“管理上游与模型”入口，思考深度置于模型菜单二级菜单）/Token 用量与 AI 处理耗时/工具确认/语音、`SettingsModal.vue` 六组全屏设置页面（占满整个网页空间，不以居中弹窗显示；左上角提供带返回图标的“返回应用”按钮，移动端/窄屏下左侧分组导航隐藏为侧滑抽屉，通过顶栏菜单按钮滑出；新增“访问明细”分组支持保留条数配置、筛选搜索、清空/单条删除，详情以「请求体 / 响应体」Tabs 形式通过只读 `CodeEditor`（Monaco Editor）格式化展示（流式 SSE 支持切换「格式化汇总 / 原始 SSE」），不展示请求头与响应头；密钥、凭据等非登录字段用 `type="text"` + CSS 遮罩并带眼睛图标查看与清空保存即删除，仅“访问安全”中的访问密码内联表单使用 `<form>` + 单个原生 `type="password"` 输入框（无弹窗、无确认框、可回显当前已保存密码、`autocomplete="new-password"`）与隐藏用户名以触发浏览器密码保存，脚本 Token 生成/重新生成与撤销亦直接在页面内执行无需确认弹窗；MCP 列表与助手授权中的 MCP 服务均默认折叠点击展开，工具启用/禁用使用复选框、按工具名快速过滤、按过滤范围全选、展示描述、添加时可测试与探测工具，助手授权列表不显示已禁用工具）、`LoginView.vue` 登录页（含隐藏用户名与原生 `type="password"` + `autocomplete="current-password"` 以支持浏览器自动填充）、`SearchModal.vue` 跨来源搜索、`PopMenu.vue` 弹出菜单（支持 `menuClass`、`scroll` 事件与 `overlay` 插槽用于悬浮详情和二级菜单）、`Icon.vue`、`AgentFace.vue`。
 
-- `web/src/components/Workbench.vue`、`workspace.css` 与 `web/src/lib/workbench.js`：项目独立工作台和普通资料空间共用的树、标签、历史、外部修改冲突、运行预览及移动视图。文件树按真实层级递归展开（同级目录在前、文件在后、支持 N 级嵌套，不显示“返回根目录”条目；选中目录后新建项默认置于该目录下，输入框仅填写新名称不预填父路径）。`App.vue` 在项目内不挂载普通侧栏，`store.js` 按项目筛选聊天、隔离新聊天草稿，支持 `#project/<id>`。
+- `web/src/components/Workbench.vue`、`workspace.css` 与 `web/src/lib/workbench.js`：项目独立工作台和普通资料空间共用的树、标签、历史、外部修改冲突、运行预览及移动视图。文件树按真实层级递归展开（同级目录在前、文件在后、支持 N 级嵌套，不显示“返回根目录”条目；选中目录后新建项默认置于该目录下，输入框仅填写新名称不预填父路径）；项目内 `.md` 文件默认以源代码编辑模式打开（仍可手动切换预览）。`App.vue` 在项目内不挂载普通侧栏，`store.js` 按项目筛选聊天、隔离新聊天草稿，支持 `#project/<id>`。
 - `Sidebar.vue` 使用 `projects / web / siri` 三个图标视图，右侧加号只用于新建项目或聊天。`PathInput.vue` 是工作台和助手模板共用的行内路径输入，处理回车、取消、输入法和提交错误。文件搜索按需展开。
 - `web/src/components/CodeEditor.vue`、`web/src/lib/monaco.js`：按需加载本地 Monaco 和 Worker、管理模型和只读差异编辑器及触屏降级，注册与站点浅/深配色一致的 `litechat-light` / `litechat-dark` 主题并跟随 `state.theme` 初始化与切换。`web/src/lib/preview.js`：清洗 SVG、打包项目内 HTML/CSS 依赖；外部 URL 交给浏览器，允许预览联网，不授予应用同源权限。`ProjectDialog.vue` 管理项目与模板导入，`TemplateEditor.vue` 编辑已保存助手的模板。
-- `web/src/lib/toolCalls.js`：按 `textOffset` 拆分助手正文与调用卡片、预览参数、格式化工具数据。`web/src/components/ToolCallCard.vue`：展示调用状态、可折叠详情与确认操作，工具数据仅作纯文本显示。
+- `web/src/lib/toolCalls.js`：按 `textOffset` 拆分助手正文与调用卡片、预览参数、格式化工具数据。`web/src/components/ToolCallCard.vue`：默认以紧凑胶囊标签展示 `<服务名>.<工具名> >`（含状态圆点），点击展开详情面板（状态、授权信息、调用参数与执行结果）及确认操作，工具数据仅作纯文本显示。
 
 ### 测试 (`tests/`)
 

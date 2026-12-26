@@ -83,7 +83,8 @@ export function useWorkbench() {
   function focus(tab) {
     active.value = tab;
     selected.value = tree.value.find(item => item.id === tab?.id) || null;
-    display(['md','svg','csv','json'].includes(ext(tab)) ? 'preview' : 'edit');
+    const previewExts = project.value ? ['svg', 'csv', 'json'] : ['md', 'svg', 'csv', 'json'];
+    display(previewExts.includes(ext(tab)) ? 'preview' : 'edit');
     if (tab) layout.view = 'edit';
     getHistory().catch(warn);
   }

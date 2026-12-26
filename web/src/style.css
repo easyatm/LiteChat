@@ -56,6 +56,9 @@
 * {
   box-sizing: border-box;
 }
+html {
+  scrollbar-gutter: stable;
+}
 body {
   margin: 0;
   background: var(--bg);
@@ -351,6 +354,7 @@ aside {
 }
 #history {
   overflow: auto;
+  scrollbar-gutter: stable;
   flex: 1;
   margin: 0 -6px;
   padding: 0 6px 22px;
@@ -558,6 +562,7 @@ main,
 }
 .welcome .stage {
   overflow: auto;
+  scrollbar-gutter: stable both-edges;
 }
 .center {
   width: min(var(--width), calc(100% - 64px));
@@ -693,6 +698,7 @@ main:not(.welcome) :is(.hero, .suggestions) {
   flex: 1;
   min-height: 0;
   scrollbar-width: thin;
+  scrollbar-gutter: stable both-edges;
   overscroll-behavior: contain;
   padding: 26px 0 22px;
 }
@@ -857,46 +863,108 @@ pre {
   line-height: 1.7;
 }
 .call {
+  margin: 6px 0;
   padding: 0;
-  line-height: 1.55;
+  border: 0;
+  background: transparent;
+  line-height: 1.5;
+  font-size: 13px;
 }
-.call summary {
-  padding: 11px 14px;
-  border-radius: 9px;
+.call.is-expanded,
+.call.is-pending {
+  margin: 6px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.call summary.callTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
   list-style: none;
-  line-height: inherit;
+  line-height: 1.4;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s,
+    color 0.15s;
 }
-.call summary::-webkit-details-marker {
+.call.is-expanded summary.callTrigger,
+.call.is-pending summary.callTrigger {
+  display: flex;
+  width: 100%;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.call summary.callTrigger::-webkit-details-marker {
   display: none;
 }
-.call summary:hover {
+.call summary.callTrigger:hover {
   background: var(--soft);
-}
-.callIcon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  color: var(--accent);
-  background: var(--tone);
-}
-.callName {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 2px 9px;
-}
-.callName b {
+  border-color: var(--edge);
   color: var(--ink);
-  font-size: 14px;
 }
-.callName code {
+.call.is-expanded summary.callTrigger:hover,
+.call.is-pending summary.callTrigger:hover {
+  border-color: transparent;
+}
+.callDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--hint);
+}
+.callDot[data-state='completed'] {
+  background: var(--accent);
+}
+.callDot[data-state='failed'] {
+  background: var(--red);
+}
+.callDot:is([data-state='pending'], [data-state='executing'], [data-state='unknown']) {
+  background: var(--warning);
+}
+.callLabel {
+  min-width: 0;
+  font-family: Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+}
+.callService {
+  color: var(--ink);
+  font-weight: 600;
+}
+.callSep {
+  color: var(--hint);
+  margin: 0 1px;
+}
+.callFunc {
   color: var(--rust);
 }
-.callHeader .chip {
+.callChevron {
+  color: var(--hint);
   flex: none;
+  transition: transform 0.16s ease;
+}
+.call details[open] .callChevron {
+  transform: rotate(90deg);
+  color: var(--ink);
+}
+.callPanel {
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.callMeta {
+  padding: 9px 12px;
+  gap: 8px 14px;
+  border-bottom: 1px solid var(--line);
 }
 .call .chip[data-state='completed'] {
   color: var(--green);
@@ -906,46 +974,34 @@ pre {
   color: var(--red);
   background: var(--danger);
 }
-.call details[open] .callChevron {
-  transform: rotate(180deg);
-}
-.callPreview {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin: 4px 0 0 40px;
-}
-.callPreview .ell {
-  max-width: min(100%, 30ch);
-}
-.callPreview,
 .callDecision {
   font-size: 12px;
   color: var(--hint);
 }
-.callPreview b,
 .callDecision b {
   margin-left: 4px;
   font-weight: 500;
   color: var(--ink);
 }
-.callBody,
-.call .actions {
-  border-top: 1px solid var(--line);
-  padding: 12px 14px;
-}
 .callBody {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
+  padding: 10px 12px;
+}
+.callActions {
+  border-top: 1px solid var(--line);
+  padding: 9px 12px;
+  background: var(--surface);
 }
 .callSection {
-  background: var(--bg);
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 7px;
+  overflow: hidden;
 }
 .callSection .between {
-  padding: 0 6px 0 12px;
+  padding: 0 6px 0 10px;
   border-bottom: 1px solid var(--line);
   color: var(--muted);
   font-size: 12px;
@@ -953,25 +1009,22 @@ pre {
 .callSection button {
   padding: 0 6px;
   gap: 5px;
-  min-height: 34px;
+  min-height: 32px;
 }
 .callSection pre {
-  padding: 10px 12px;
-  line-height: 1.65;
+  padding: 9px 11px;
+  line-height: 1.6;
   max-height: min(40vh, 360px);
   white-space: pre-wrap;
   scrollbar-width: thin;
 }
 @media (max-width: 540px) {
-  .callHeader {
-    gap: 7px;
-  }
-  .callPreview {
-    margin: 9px 0 0;
-  }
-  .call summary,
   .callBody {
-    padding: 10px;
+    padding: 8px 10px;
+  }
+  .callMeta,
+  .callActions {
+    padding: 8px 10px;
   }
 }
 summary {
@@ -1086,6 +1139,7 @@ dialog[open] {
     0 2px 8px #00000008;
   max-height: min(520px, 85dvh);
   overflow: auto;
+  scrollbar-gutter: stable;
   padding: 6px;
 }
 .menuTitle {
@@ -1247,6 +1301,7 @@ dialog[open] {
 .body {
   padding: 22px;
   overflow: auto;
+  scrollbar-gutter: stable;
   min-height: 0;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
@@ -1440,6 +1495,7 @@ textarea.input {
   padding: 16px 14px 22px;
   border-right: 1px solid var(--line);
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .settingsNav h2 {
   font-size: 20px;
@@ -1760,6 +1816,7 @@ textarea.input {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   padding: 0 12px max(24px, env(safe-area-inset-bottom));
@@ -1908,6 +1965,7 @@ textarea.input {
   background: var(--side);
   display: flex;
   overflow: auto;
+  scrollbar-gutter: stable;
 }
 .login-page .brandName {
   justify-content: center;
