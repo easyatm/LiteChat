@@ -33,7 +33,6 @@ import {
   startNewChat,
   state,
   stopGeneration,
-  toggleTheme,
 } from '../lib/store.js';
 
 const emit = defineEmits(['rename-chat', 'open-agent-editor']);
@@ -49,7 +48,6 @@ const dockHeight = ref(150);
 const agentMenuRect = ref(null);
 const modelMenuRect = ref(null);
 const toolMenuRect = ref(null);
-const moreMenuRect = ref(null);
 
 // 模型菜单交互状态（悬浮详情、思考深度二级菜单、移动端视图切换）
 const modelMenuView = ref('models'); // 'models' | 'reasoning'
@@ -621,29 +619,6 @@ function toggleVoice() {
   }
 }
 
-function handleDeleteActiveChat() {
-  moreMenuRect.value = null;
-  const chat = state.activeChat;
-  if (!chat) return;
-  openConfirm({
-    title: '删除对话',
-    message: chat.projectId ? `删除「${chat.title}」及其消息？保留项目文件和时间线。` : `删除「${chat.title}」及其消息和工作文件夹（${chat.fileCount || 0} 个文件）？此操作无法撤销。`,
-    confirmText: '删除',
-    danger: true,
-    onConfirm: async () => {
-      try {
-        await apiRequest(`/api/chats/${chat.id}`, { method: 'DELETE' });
-        state.chats = state.chats.filter((c) => c.id !== chat.id);
-        delete state.draftsMap[chat.id];
-        startNewChat();
-        showToast('对话已删除');
-      } catch (err) {
-        showToast(err.message || '删除对话失败');
-      }
-    },
-  });
-}
-
 let resizeObserver = null;
 onMounted(() => {
   if (dockEl.value && window.ResizeObserver) {
@@ -660,16 +635,6 @@ onBeforeUnmount(() => {
   stopVoice();
   resizeObserver?.disconnect();
 });
-async function toggleTemplate() {
-  moreMenuRect.value = null;
-  if (state.templateVersion) { state.templateVersion = ''; return; }
-  const agent = selectedAgent.value;
-  try {
-    const data = await apiRequest(`/api/settings/agents/${agent.id}/template`);
-    if (!data.entries.length) return showToast('当前助手未配置模板');
-    if (selectedAgent.value?.id === agent.id && confirm(`首次发送时导入以下文件？\n${data.entries.map(item => item.path).join('\n')}`)) state.templateVersion = data.version;
-  } catch (error) { showToast(error.message); }
-}
 watch(() => state.selectedAgentId, () => { state.templateVersion = ''; });
 </script>
 
@@ -727,29 +692,12 @@ watch(() => state.selectedAgentId, () => { state.templateVersion = ''; });
           <Icon name="folder" :size="21" />
         </button>
         <button
-          id="theme"
-          class="ico"
-          :aria-label="state.theme === 'dark' ? '切换浅色模式' : '切换深色模式'"
-          :title="state.theme === 'dark' ? '切换浅色模式' : '切换深色模式'"
-          @click="toggleTheme"
-        >
-          <Icon :name="state.theme === 'dark' ? 'sun' : 'moon'" :size="21" />
-        </button>
-        <button
           class="ico mobile"
           aria-label="新建对话"
           title="新建对话"
           @click="startNewChat"
         >
           <Icon name="edit" :size="21" />
-        </button>
-        <button
-          class="ico"
-          aria-label="更多操作"
-          title="更多操作"
-          @click="moreMenuRect = $event.currentTarget.getBoundingClientRect()"
-        >
-          <Icon name="more" :size="21" />
         </button>
       </div>
     </header>
@@ -1331,60 +1279,6 @@ watch(() => state.selectedAgentId, () => { state.templateVersion = ''; });
       >
         <Icon name="settings" :size="19" />
         <span class="grow">管理 MCP 服务</span>
-      </button>
-    </PopMenu>
-
-    <!-- 更多菜单 -->
-    <PopMenu
-      v-if="moreMenuRect"
-      :title="state.activeChat ? '当前对话' : state.project?.name || '个人空间'"
-      :anchor-rect="moreMenuRect"
-      @close="moreMenuRect = null"
-    >
-      <button v-if="!state.project && !state.activeChat && selectedAgent" class="item" @click="toggleTemplate"><Icon name="file" />{{ state.templateVersion?'取消导入模板':'使用助手模板' }}</button>
-      <template v-if="state.activeChat">
-        <button
-          class="item"
-          @click="moreMenuRect = null; openLibrary({ conversationId: state.activeChat.id })"
-        >
-          <Icon name="folder" :size="19" />
-          <span class="grow">对话文件</span>
-        </button>
-        <button
-          class="item"
-          @click="moreMenuRect = null; emit('rename-chat', state.activeChat)"
-        >
-          <Icon name="pen" :size="19" />
-          <span class="grow">重命名</span>
-        </button>
-        <button class="item delete" @click="handleDeleteActiveChat">
-          <Icon name="trash" :size="19" />
-          <span class="grow">删除对话</span>
-        </button>
-        <div class="line"></div>
-      </template>
-      <button class="item" @click="moreMenuRect = null; toggleTheme()">
-        <Icon :name="state.theme === 'dark' ? 'sun' : 'moon'" :size="19" />
-        <span class="grow">{{ state.theme === 'dark' ? '浅色模式' : '深色模式' }}</span>
-      </button>
-      <button
-        class="item"
-        @click="moreMenuRect = null; state.settingsTab = 'models'; state.settingsOpen = true"
-      >
-        <Icon name="settings" :size="19" />
-        <span class="grow">设置</span>
-      </button>
-      <button class="item" @click="moreMenuRect = null; state.installOpen = true">
-        <Icon name="download" :size="19" />
-        <span class="grow">安装到主屏幕</span>
-      </button>
-      <button class="item" @click="moreMenuRect = null; openLibrary()">
-        <Icon name="folder" :size="19" />
-        <span class="grow">资料空间</span>
-      </button>
-      <button class="item" @click="moreMenuRect = null; state.aboutOpen = true">
-        <Icon name="info" :size="19" />
-        <span class="grow">关于 LiteChat</span>
       </button>
     </PopMenu>
   </main>

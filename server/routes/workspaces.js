@@ -85,8 +85,16 @@ router.put('/settings/agents/:id/template', (req, res) => {
   res.json(template(req.params.id));
 });
 
-router.get('/workspaces', (req, res) => res.json({ spaces: all(`SELECT id,name,1 AS project,0 AS readOnly FROM projects
-  UNION ALL SELECT id,title,0,read_only OR source='siri' FROM conversations WHERE project_id IS NULL AND deleted_at IS NULL`) }));
+router.get('/workspaces', (req, res) => res.json({
+  spaces: all(`SELECT p.id, p.name, 1 AS project, 0 AS readOnly
+    FROM projects p
+    WHERE EXISTS (SELECT 1 FROM workspace_nodes n WHERE n.space = p.id AND n.deleted = 0 AND n.kind = 'file')
+    UNION ALL
+    SELECT c.id, c.title, 0 AS project, c.read_only OR c.source = 'siri' AS readOnly
+    FROM conversations c
+    WHERE c.project_id IS NULL AND c.deleted_at IS NULL
+      AND EXISTS (SELECT 1 FROM workspace_nodes n WHERE n.space = c.id AND n.deleted = 0 AND n.kind = 'file')`),
+}));
 router.use('/workspaces/:space', (req, res, next) => { access(req.params.space, req.method !== 'GET'); next(); });
 router.get('/workspaces/:space/search', (req, res) => {
   const query = String(req.query.q || '');

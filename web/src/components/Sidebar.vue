@@ -14,6 +14,7 @@ import {
   startNewChat,
   switchProject,
   state,
+  toggleTheme,
 } from '../lib/store.js';
 
 const emit = defineEmits(['rename-chat']);
@@ -270,11 +271,17 @@ async function handleLogout() {
         <span class="grow">访问安全</span>
       </button>
       <button
-        class="item"
-        @click="state.installOpen = true; accountMenuRect = null"
+        type="button"
+        class="item theme-switch-item"
+        role="switch"
+        :aria-checked="state.theme === 'dark' ? 'true' : 'false'"
+        @click="toggleTheme"
       >
-        <Icon name="download" :size="19" />
-        <span class="grow">安装到主屏幕</span>
+        <Icon :name="state.theme === 'dark' ? 'moon' : 'sun'" :size="19" />
+        <span class="grow">深色模式</span>
+        <span class="switch-track" :class="{ 'is-on': state.theme === 'dark' }" aria-hidden="true">
+          <span class="switch-thumb"></span>
+        </span>
       </button>
       <button
         v-if="!state.trustedLan"

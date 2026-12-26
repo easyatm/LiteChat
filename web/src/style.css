@@ -1106,6 +1106,37 @@ dialog[open] {
 .item .check {
   color: var(--accent);
 }
+.theme-switch-item {
+  gap: 11px;
+}
+.switch-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--edge);
+  padding: 2px;
+  flex: none;
+  transition: background-color 0.18s ease;
+}
+.switch-track.is-on {
+  background: var(--accent);
+}
+.switch-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transform: translateX(0);
+  transition: transform 0.18s ease;
+}
+.switch-track.is-on .switch-thumb {
+  transform: translateX(16px);
+  background: var(--on-accent);
+}
 .item small {
   display: block;
   margin-top: 1px;

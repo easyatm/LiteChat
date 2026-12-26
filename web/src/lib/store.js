@@ -55,7 +55,6 @@ export const state = reactive({
   settingsTab: 'models', // models | agents | siri | mcp | security
   searchOpen: false,
   aboutOpen: false,
-  installOpen: false,
   confirmDialog: null, // { title, message, confirmText, danger, onConfirm }
   draftPreview: null, // 仅未发送草稿附件使用
 

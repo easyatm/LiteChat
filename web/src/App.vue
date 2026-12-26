@@ -236,26 +236,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 安装到主屏幕指南 -->
-    <div v-if="state.installOpen" class="modal-overlay" @click.self="state.installOpen = false">
-      <div class="modal-card" role="dialog" aria-label="安装到主屏幕">
-        <div class="dhead">
-          <h2>安装到主屏幕</h2>
-          <button class="ico" aria-label="关闭" @click="state.installOpen = false"><Icon name="close" :size="18" /></button>
-        </div>
-        <div class="body stack">
-          <div class="brandName"><span v-html="brandLogoSvg"></span>LiteChat</div>
-          <b>iPhone / iPad</b>
-          <p>使用 Safari 打开站点，轻点「分享」→「添加到主屏幕」→「添加」。</p>
-          <b>Android / 桌面浏览器</b>
-          <p>打开浏览器菜单，选择「安装应用」或「添加到主屏幕」。</p>
-          <div class="notice warn">
-            完整 PWA 安装、Service Worker 与浏览器语音能力需要设备信任的 HTTPS 安全上下文。离线时不缓存对话或私有文件，也不会自动提交消息。
-          </div>
-        </div>
-      </div>
-    </div>
-
     <!-- 关于 LiteChat -->
     <div v-if="state.aboutOpen" class="modal-overlay" @click.self="state.aboutOpen = false">
       <div class="modal-card" role="dialog" aria-label="关于 LiteChat">
