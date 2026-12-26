@@ -38,6 +38,8 @@ import {
 const emit = defineEmits(['rename-chat', 'open-agent-editor']);
 
 const messagesEl = ref(null);
+const mainEl = ref(null);
+const mainWidth = ref(0);
 const draftEl = ref(null);
 const dockEl = ref(null);
 const fileInputEl = ref(null);
@@ -48,6 +50,155 @@ const dockHeight = ref(150);
 const agentMenuRect = ref(null);
 const modelMenuRect = ref(null);
 const toolMenuRect = ref(null);
+const widthMenuRect = ref(null);
+const alignMenuRect = ref(null);
+
+// 聊天区域对齐配置（持久化到 localStorage）
+const CHAT_ALIGN_KEY = 'litechat_chat_align';
+const ALIGN_OPTIONS = [
+  { id: 'left', label: '左对齐', icon: 'alignLeft' },
+  { id: 'center', label: '居中', icon: 'alignCenter' },
+  { id: 'right', label: '右对齐', icon: 'alignRight' },
+];
+function loadInitialAlign() {
+  try {
+    const saved = localStorage.getItem(CHAT_ALIGN_KEY);
+    if (ALIGN_OPTIONS.some((o) => o.id === saved)) return saved;
+  } catch {
+    // 忽略存储不可用
+  }
+  return 'center';
+}
+const chatAlign = ref(loadInitialAlign());
+const currentAlignOption = computed(() => ALIGN_OPTIONS.find((o) => o.id === chatAlign.value) || ALIGN_OPTIONS[1]);
+function setChatAlign(id) {
+  chatAlign.value = id;
+  alignMenuRect.value = null;
+  try {
+    localStorage.setItem(CHAT_ALIGN_KEY, id);
+  } catch {
+    // 忽略存储不可用
+  }
+}
+function openAlignMenu(event) {
+  alignMenuRect.value = event.currentTarget.getBoundingClientRect();
+}
+
+// 聊天区域宽度分段配置（按当前显示器逻辑可用宽度的比例动态计算，适配不同分辨率与 DPI 缩放）
+const CHAT_WIDTH_KEY = 'litechat_chat_width';
+const WIDTH_OPTIONS = [
+  { id: 'narrow', label: '窄', ratio: 0.45 },
+  { id: 'normal', label: '适中', ratio: 0.6 },
+  { id: 'wide', label: '宽', ratio: 0.74 },
+  { id: 'wider', label: '更宽', ratio: 0.88 },
+  { id: 'full', label: '铺满', ratio: 1 },
+];
+function loadInitialWidthIndex() {
+  try {
+    const saved = localStorage.getItem(CHAT_WIDTH_KEY);
+    const idx = WIDTH_OPTIONS.findIndex((o) => o.id === saved);
+    if (idx >= 0) return idx;
+  } catch {
+    // 忽略存储不可用
+  }
+  return 1; // 默认「适中」60%
+}
+const widthIndex = ref(loadInitialWidthIndex());
+const widthTrackEl = ref(null);
+const currentWidthOption = computed(() => WIDTH_OPTIONS[widthIndex.value] || WIDTH_OPTIONS[1]);
+const widthFillPercent = computed(() => (widthIndex.value / (WIDTH_OPTIONS.length - 1)) * 100);
+const computedChatWidthPx = computed(() => {
+  const w = mainWidth.value || window.innerWidth;
+  if (w < 680) return Math.max(0, w - 28);
+  const available = Math.max(320, w - 64);
+  const opt = currentWidthOption.value;
+  if (opt.ratio >= 1) return available;
+  const target = Math.round(available * opt.ratio);
+  const minReadable = Math.min(available, 540);
+  return Math.max(minReadable, target);
+});
+const computedChatWidthCss = computed(() => {
+  if (state.project) return '100%';
+  if (mainWidth.value > 0 && mainWidth.value < 680) return '100%';
+  return `${computedChatWidthPx.value}px`;
+});
+const currentWidthDisplay = computed(() => `${Math.round(currentWidthOption.value.ratio * 100)}%`);
+
+function updateMainMetrics() {
+  mainWidth.value = mainEl.value?.clientWidth || window.innerWidth || 0;
+}
+
+let dprMedia = null;
+function onDprChange() {
+  updateMainMetrics();
+  watchDpr();
+}
+function watchDpr() {
+  if (dprMedia) {
+    if (dprMedia.removeEventListener) dprMedia.removeEventListener('change', onDprChange);
+    else dprMedia.removeListener?.(onDprChange);
+  }
+  if (!window.matchMedia) return;
+  dprMedia = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+  if (dprMedia.addEventListener) dprMedia.addEventListener('change', onDprChange);
+  else dprMedia.addListener?.(onDprChange);
+}
+
+function setWidthIndex(idx) {
+  const clamped = Math.max(0, Math.min(WIDTH_OPTIONS.length - 1, idx));
+  widthIndex.value = clamped;
+  try {
+    localStorage.setItem(CHAT_WIDTH_KEY, WIDTH_OPTIONS[clamped].id);
+  } catch {
+    // 忽略存储不可用
+  }
+}
+
+function pickWidthByPointer(event) {
+  const track = widthTrackEl.value;
+  if (!track) return;
+  const rect = track.getBoundingClientRect();
+  if (rect.width <= 0) return;
+  const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+  setWidthIndex(Math.round(ratio * (WIDTH_OPTIONS.length - 1)));
+}
+
+function onWidthTrackDown(event) {
+  const track = event.currentTarget;
+  track.setPointerCapture?.(event.pointerId);
+  pickWidthByPointer(event);
+  track.onpointermove = (moveEvent) => pickWidthByPointer(moveEvent);
+  track.onlostpointercapture = () => { track.onpointermove = null; };
+}
+
+function onWidthTrackKey(event) {
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+    event.preventDefault();
+    setWidthIndex(widthIndex.value - 1);
+  } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    setWidthIndex(widthIndex.value + 1);
+  } else if (event.key === 'Home') {
+    event.preventDefault();
+    setWidthIndex(0);
+  } else if (event.key === 'End') {
+    event.preventDefault();
+    setWidthIndex(WIDTH_OPTIONS.length - 1);
+  }
+}
+
+function openWidthMenu(event) {
+  widthMenuRect.value = event.currentTarget.getBoundingClientRect();
+}
+
+const hasChatFiles = computed(() => {
+  if (!state.activeChatId) return false;
+  const fromMessages = state.messages.reduce((sum, m) => sum + (m.files?.length || 0), 0);
+  const fromChat = state.chats.find((c) => c.id === state.activeChatId)?.fileCount
+    ?? state.activeChat?.fileCount
+    ?? 0;
+  return fromMessages > 0 || fromChat > 0;
+});
 
 // 模型菜单交互状态（悬浮详情、思考深度二级菜单、移动端视图切换）
 const modelMenuView = ref('models'); // 'models' | 'reasoning'
@@ -620,7 +771,15 @@ function toggleVoice() {
 }
 
 let resizeObserver = null;
+let mainResizeObserver = null;
 onMounted(() => {
+  updateMainMetrics();
+  watchDpr();
+  window.addEventListener('resize', updateMainMetrics, { passive: true });
+  if (mainEl.value && window.ResizeObserver) {
+    mainResizeObserver = new ResizeObserver(updateMainMetrics);
+    mainResizeObserver.observe(mainEl.value);
+  }
   if (dockEl.value && window.ResizeObserver) {
     resizeObserver = new ResizeObserver(() => {
       dockHeight.value = dockEl.value?.offsetHeight || 150;
@@ -633,13 +792,23 @@ onMounted(() => {
 onBeforeUnmount(() => {
   cancelCloseSubmenu();
   stopVoice();
+  window.removeEventListener('resize', updateMainMetrics);
+  if (dprMedia) {
+    if (dprMedia.removeEventListener) dprMedia.removeEventListener('change', onDprChange);
+    else dprMedia.removeListener?.(onDprChange);
+  }
+  mainResizeObserver?.disconnect();
   resizeObserver?.disconnect();
 });
 watch(() => state.selectedAgentId, () => { state.templateVersion = ''; });
 </script>
 
 <template>
-  <main :class="{ welcome: isWelcome }" :style="{ '--box': `${dockHeight}px` }">
+  <main
+    ref="mainEl"
+    :class="[{ welcome: isWelcome }, state.project ? '' : `align-${chatAlign}`]"
+    :style="{ '--box': `${dockHeight}px`, '--width': computedChatWidthCss }"
+  >
     <header class="top between">
       <button
         v-if="state.sidebarCollapsed && !state.project"
@@ -682,11 +851,32 @@ watch(() => state.selectedAgentId, () => { state.templateVersion = ''; });
 
       <div class="row">
         <button
+          v-if="!state.project"
+          id="chatAlign"
+          class="ico desktop"
+          aria-label="调整聊天区域对齐"
+          :title="`对齐方式：${currentAlignOption.label}`"
+          @click="openAlignMenu"
+        >
+          <Icon :name="currentAlignOption.icon" :size="19" />
+        </button>
+        <button
+          v-if="!state.project"
+          id="chatWidth"
+          class="ico desktop"
+          aria-label="调整聊天区域宽度"
+          :title="`聊天区域宽度：${currentWidthOption.label}`"
+          @click="openWidthMenu"
+        >
+          <Icon name="chatWidth" :size="20" />
+        </button>
+        <button
           v-if="state.activeChatId"
           id="chatFiles"
           class="ico"
+          :disabled="!hasChatFiles"
           aria-label="对话文件"
-          title="对话文件"
+          :title="hasChatFiles ? '对话文件' : '当前对话暂无文件'"
           @click="openLibrary({ conversationId: state.activeChatId })"
         >
           <Icon name="folder" :size="21" />
@@ -1048,6 +1238,82 @@ watch(() => state.selectedAgentId, () => { state.templateVersion = ''; });
         </div>
       </div>
     </div>
+
+    <!-- 聊天区域对齐方式弹窗 -->
+    <PopMenu
+      v-if="alignMenuRect"
+      :anchor-rect="alignMenuRect"
+      menu-class="align-pop-menu"
+      @close="alignMenuRect = null"
+    >
+      <button
+        v-for="opt in ALIGN_OPTIONS"
+        :key="opt.id"
+        type="button"
+        class="item align-item"
+        @click="setChatAlign(opt.id)"
+      >
+        <Icon :name="opt.icon" :size="18" />
+        <span class="grow">{{ opt.label }}</span>
+        <Icon v-if="chatAlign === opt.id" name="check" :size="16" extra-class="check" />
+      </button>
+    </PopMenu>
+
+    <!-- 聊天区域宽度分段配置弹窗 -->
+    <PopMenu
+      v-if="widthMenuRect"
+      :anchor-rect="widthMenuRect"
+      menu-class="width-pop-menu"
+      @close="widthMenuRect = null"
+    >
+      <div class="width-picker">
+        <div class="between width-picker-head">
+          <span>聊天区域宽度</span>
+          <span class="width-picker-val">{{ currentWidthOption.label }} · {{ currentWidthDisplay }} ({{ computedChatWidthPx }}px)</span>
+        </div>
+        <div
+          ref="widthTrackEl"
+          class="width-track"
+          role="slider"
+          tabindex="0"
+          aria-label="聊天区域宽度"
+          :aria-valuemin="0"
+          :aria-valuemax="WIDTH_OPTIONS.length - 1"
+          :aria-valuenow="widthIndex"
+          :aria-valuetext="currentWidthOption.label"
+          @pointerdown="onWidthTrackDown"
+          @keydown="onWidthTrackKey"
+        >
+          <div class="width-rail">
+            <div class="width-fill" :style="{ width: widthFillPercent + '%' }"></div>
+          </div>
+          <div class="width-stops">
+            <button
+              v-for="(opt, idx) in WIDTH_OPTIONS"
+              :key="opt.id"
+              type="button"
+              class="width-stop"
+              :class="{ 'is-active': idx === widthIndex, 'is-passed': idx < widthIndex }"
+              :title="`${opt.label} (${Math.round(opt.ratio * 100)}%)`"
+              :aria-label="opt.label"
+              @click.stop="setWidthIndex(idx)"
+            >
+              <span class="width-dot"></span>
+            </button>
+          </div>
+        </div>
+        <div class="width-labels">
+          <button
+            v-for="(opt, idx) in WIDTH_OPTIONS"
+            :key="opt.id"
+            type="button"
+            class="width-label-btn"
+            :class="{ 'is-active': idx === widthIndex }"
+            @click="setWidthIndex(idx)"
+          >{{ opt.label }}</button>
+        </div>
+      </div>
+    </PopMenu>
 
     <!-- 助手选择菜单 -->
     <PopMenu
