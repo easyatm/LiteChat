@@ -788,8 +788,7 @@ async function runAssistantLoop({
         const textOffset = accumulatedText.length - resp.text.length + fc.textOffset;
         const now = Date.now();
 
-        const protectedChange = freshAuth.write && freshAuth.tool_name !== 'workspace_mkdir' && parsedArgs.expectedVersion !== null;
-        if (policy === 'manual' || protectedChange) {
+        if (policy === 'manual') {
           const promptText =
             entry === 'siri'
               ? buildSiriConfirmPrompt(freshAuth.service_name, freshAuth.tool_name, parsedArgs)

@@ -168,7 +168,9 @@ button *,
 .callActions *,
 .lc-global-ctx-backdrop,
 .lc-global-ctx-menu,
-.ctx-menu {
+.ctx-menu,
+.context-view,
+.context-view * {
   user-select: none;
   -webkit-user-select: none;
 }

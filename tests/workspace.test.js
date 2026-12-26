@@ -111,7 +111,7 @@ test('共享项目：模板、工具授权与确认、版本竞争、旧附件�
   }
   run(`INSERT INTO providers(id,name,base_url,created_at,updated_at) VALUES('p','test',?,1,1)`, `http://127.0.0.1:${upstream.address().port}`);
   run(`INSERT INTO models(id,provider_id,model_id,display_name,supports_tools,created_at) VALUES('m','p','demo','demo',1,1)`);
-  run(`INSERT INTO agents(id,name,prompt,provider_id,model_id,web_policy,workspace_permission,created_at,updated_at) VALUES('a','助手','test','p','demo','auto','write',1,1)`);
+  run(`INSERT INTO agents(id,name,prompt,provider_id,model_id,web_policy,workspace_permission,created_at,updated_at) VALUES('a','助手','test','p','demo','manual','write',1,1)`);
   const agent = one('SELECT * FROM agents');
   const entries = [{ path:'src', kind:'dir' }, { path:'src/app.js', kind:'file', content:'hello\r\n\r\n' }];
   const template = await request('settings/agents/a/template','PUT',{ version:null, entries });
@@ -131,6 +131,10 @@ test('共享项目：模板、工具授权与确认、版本竞争、旧附件�
   assert.equal(workspaceTools(first.id).length,9);
   await handleWebChatSend({ conversationId:first.id,text:'edit',emit:()=>{} });
   assert.equal(calls[0].tools.length,9);
+  // manual 模式下先确认 workspace_read，再确认 workspace_edit
+  const readPending1 = one(`SELECT * FROM tool_calls WHERE state='pending'`);
+  assert.equal(readPending1?.tool_name,'workspace_read');
+  await handleWebToolConfirm({ conversationId:first.id, toolCallId:readPending1.id, approve:true, emit:()=>{} });
   const pending = one(`SELECT * FROM tool_calls WHERE state='pending'`);
   assert.equal(pending?.tool_name,'workspace_edit');
   assert.equal((await request(`workspaces/${space}/preview/${pending.id}`)).modified,'world\r\n\r\n');
@@ -144,10 +148,20 @@ test('共享项目：模板、工具授权与确认、版本竞争、旧附件�
   assert.notEqual(restored.version,file.version);
   assert.equal(history(file).length,3);
   await handleWebChatSend({ conversationId:second.id,text:'edit',emit:()=>{} });
+  const readPending2 = one(`SELECT * FROM tool_calls WHERE state='pending'`);
+  assert.equal(readPending2?.tool_name,'workspace_read');
+  await handleWebToolConfirm({ conversationId:second.id, toolCallId:readPending2.id, approve:true, emit:()=>{} });
   const approved = one(`SELECT * FROM tool_calls WHERE state='pending'`);
   await handleWebToolConfirm({ conversationId:second.id, toolCallId:approved.id, approve:true, emit:()=>{} });
   assert.equal(fs.readFileSync(snapshot(byId(file.id)).filePath,'utf8'),'world\r\n\r\n');
   await assert.rejects(handleWebToolConfirm({ conversationId:second.id, toolCallId:approved.id, approve:true }),/已处理/);
+  // 验证：助手配置为自动执行（web_policy='auto'）且具备读写权限时，workspace_edit 自动执行，不需手动确认
+  run(`UPDATE agents SET web_policy='auto' WHERE id='a'`);
+  mutate(space, { action:'save', id:file.id, expectedVersion:byId(file.id).version, content:'hello\r\n\r\n' });
+  const third = chat();
+  await handleWebChatSend({ conversationId:third.id, text:'auto-edit', emit:()=>{} });
+  assert.equal(one(`SELECT * FROM tool_calls WHERE state='pending'`), undefined);
+  assert.equal(fs.readFileSync(snapshot(byId(file.id)).filePath,'utf8'),'world\r\n\r\n');
   await request(`projects/${space}`,'PATCH',{ permission:'read' });
   assert.equal(workspaceTools(first.id).length,4);
   assert.equal(executeWorkspaceTool(first,'workspace_mkdir',{ path:'bad' }).isError,true);
@@ -180,7 +194,7 @@ test('共享项目：模板、工具授权与确认、版本竞争、旧附件�
   assert.ok(orderedPaths.indexOf('test/test2/level3/deep.txt') < orderedPaths.indexOf('test.md'));
   await request(`chats/${first.id}`,'DELETE');
   await request(`chats/${second.id}`,'DELETE');
-  assert.equal(history(file).length,4);
+  assert.equal(history(file).length,6);
   assert.ok(atPath(space,'index.html'));
   const standalone = mutate(other.id,{ action:'create',path:'keep.txt',content:'keep' });
   const otherDir = disk(other.id);
