@@ -1,4 +1,5 @@
 <script setup>
+import TemplateEditor from './TemplateEditor.vue';
 import { computed, ref, watch } from 'vue';
 import AgentFace from './AgentFace.vue';
 import Icon from './Icon.vue';
@@ -23,6 +24,12 @@ import {
 } from '../lib/store.js';
 
 const emit = defineEmits(['close']);
+const navOpen = ref(false);
+
+function selectTab(key) {
+  state.settingsTab = key;
+  navOpen.value = false;
+}
 
 const navItems = [
   { key: 'models', label: '上游与模型', icon: 'server' },
@@ -60,6 +67,7 @@ watch(
     if (tab === 'security') {
       loadAudit();
       loadScriptToken();
+      loadAccessPassword();
     }
   },
   { immediate: true },
@@ -330,6 +338,7 @@ function openAgentEditor(agent = null) {
     modelKey: agent ? `${agent.providerId}::${agent.modelId}` : defaultModel ? defaultModel.key : '',
     reasoningEffort: agent?.reasoningEffort || '',
     webPolicy: agent?.webPolicy || 'manual',
+    workspacePermission: agent?.workspacePermission || 'off',
     siriPolicy: agent?.siriPolicy || 'manual',
     allowedToolIds: agent ? [...(agent.allowedToolIds || [])] : [],
     toolFilter: '',
@@ -431,6 +440,7 @@ async function saveAgent() {
       modelId,
       reasoningEffort: ed.reasoningEffort || '',
       webPolicy: ed.webPolicy,
+      workspacePermission: ed.workspacePermission,
       siriPolicy: ed.siriPolicy,
       allowedToolIds: ed.allowedToolIds,
     };
@@ -823,7 +833,16 @@ const shortcutGuideOpen = ref(false);
 const scriptTokenValue = ref('');
 const scriptTokenLoading = ref(false);
 const showScriptToken = ref(true);
-const passwordModal = ref(null);
+const passwordForm = ref({
+  currentPassword: '',
+  newPassword: '',
+  hasSavedPlain: false,
+  loading: false,
+  showCurrent: false,
+  showNew: false,
+  error: '',
+  saving: false,
+});
 const shortcutSessionId = ref('');
 const shortcutRequestId = ref('');
 
@@ -916,87 +935,99 @@ async function loadScriptToken() {
   }
 }
 
-function handleIssueToken() {
-  const doIssue = async () => {
-    try {
-      const res = await apiRequest('/api/auth/token', { method: 'POST' });
-      state.tokenConfigured = true;
-      state.tokenCreatedAt = res.createdAt;
-      scriptTokenValue.value = res.token || '';
-      showScriptToken.value = true;
-      showToast('脚本 Token 已生成');
-      if (state.settingsTab === 'security') loadAudit();
-    } catch (err) {
-      showToast(err.message || '生成 Token 失败');
-    }
-  };
-  if (state.tokenConfigured) {
-    openConfirm({
-      title: '重新生成脚本 Token',
-      message: '旧 Token 将立即失效，需要同步更新快捷指令。',
-      confirmText: '确认重新生成',
-      onConfirm: doIssue,
-    });
-  } else {
-    doIssue();
+async function handleIssueToken() {
+  try {
+    const res = await apiRequest('/api/auth/token', { method: 'POST' });
+    state.tokenConfigured = true;
+    state.tokenCreatedAt = res.createdAt;
+    scriptTokenValue.value = res.token || '';
+    showScriptToken.value = true;
+    showToast('脚本 Token 已生成');
+    if (state.settingsTab === 'security') loadAudit();
+  } catch (err) {
+    showToast(err.message || '生成 Token 失败');
   }
 }
 
-function handleRevokeToken() {
-  openConfirm({
-    title: '撤销脚本 Token',
-    message: '撤销后外部快捷指令将无法使用此 Token。',
-    confirmText: '确认撤销',
-    danger: true,
-    onConfirm: async () => {
-      try {
-        await apiRequest('/api/auth/token', { method: 'DELETE' });
-        state.tokenConfigured = false;
-        state.tokenCreatedAt = null;
-        scriptTokenValue.value = '';
-        showToast('脚本 Token 已撤销');
-        if (state.settingsTab === 'security') loadAudit();
-      } catch (err) {
-        showToast(err.message || '撤销失败');
-      }
-    },
-  });
+async function handleRevokeToken() {
+  try {
+    await apiRequest('/api/auth/token', { method: 'DELETE' });
+    state.tokenConfigured = false;
+    state.tokenCreatedAt = null;
+    scriptTokenValue.value = '';
+    showToast('脚本 Token 已撤销');
+    if (state.settingsTab === 'security') loadAudit();
+  } catch (err) {
+    showToast(err.message || '撤销失败');
+  }
 }
 
-function openPasswordModal() {
-  passwordModal.value = {
-    currentPassword: '',
-    newPassword: '',
-    confirmPassword: '',
-    showCurrent: false,
-    showNew: false,
-    showConfirm: false,
-    error: '',
-    saving: false,
-  };
+let passwordLoadSeq = 0;
+
+async function loadAccessPassword() {
+  const seq = ++passwordLoadSeq;
+  const pf = passwordForm.value;
+  pf.error = '';
+  pf.loading = Boolean(state.passwordInitialized);
+  if (!state.passwordInitialized) {
+    pf.currentPassword = '';
+    pf.newPassword = '';
+    pf.hasSavedPlain = false;
+    pf.loading = false;
+    return;
+  }
+  try {
+    const res = await apiRequest('/api/auth/password');
+    if (seq !== passwordLoadSeq) return;
+    if (res.password) {
+      pf.currentPassword = res.password;
+      pf.newPassword = res.password;
+      pf.hasSavedPlain = true;
+    } else {
+      pf.currentPassword = '';
+      pf.newPassword = '';
+      pf.hasSavedPlain = false;
+    }
+  } catch {
+    // 忽略回显失败，仍可输入新密码保存
+  } finally {
+    if (seq === passwordLoadSeq) {
+      pf.loading = false;
+    }
+  }
 }
 
 async function savePassword() {
-  const pm = passwordModal.value;
-  if (pm.newPassword.length < 8) {
-    pm.error = '密码至少需要 8 个字符';
+  const pf = passwordForm.value;
+  if (pf.newPassword.length < 8) {
+    pf.error = '密码至少需要 8 个字符';
     return;
   }
-  if (pm.newPassword !== pm.confirmPassword) {
-    pm.error = '两次输入的密码不一致';
-    return;
-  }
-  pm.error = '';
-  pm.saving = true;
+  pf.error = '';
+  pf.saving = true;
   try {
     const res = await apiRequest('/api/auth/password', {
       method: 'PUT',
       body: {
-        currentPassword: pm.currentPassword,
-        newPassword: pm.newPassword,
+        currentPassword: pf.currentPassword,
+        newPassword: pf.newPassword,
       },
     });
-    passwordModal.value = null;
+    // 主动通知支持 Credential Management API 的浏览器保存/更新密码
+    try {
+      if (typeof window !== 'undefined' && window.PasswordCredential && navigator.credentials?.store) {
+        const cred = new window.PasswordCredential({
+          id: 'LiteChat',
+          name: 'LiteChat',
+          password: pf.newPassword,
+        });
+        await navigator.credentials.store(cred);
+      }
+    } catch {
+      // 浏览器不支持或用户取消时不影响保存流程
+    }
+    pf.currentPassword = pf.newPassword;
+    pf.hasSavedPlain = true;
     state.passwordInitialized = true;
     showToast('访问密码已保存');
     if (res.requireRelogin) {
@@ -1008,9 +1039,9 @@ async function savePassword() {
       loadAudit();
     }
   } catch (err) {
-    pm.error = err.message || '保存密码失败';
+    pf.error = err.message || '保存密码失败';
   } finally {
-    pm.saving = false;
+    pf.saving = false;
   }
 }
 
@@ -1024,17 +1055,33 @@ defineExpose({ openAgentEditor });
 </script>
 
 <template>
-  <div class="modal-overlay is-settings" @click.self="emit('close')">
+  <div class="modal-overlay is-settings">
     <div class="modal-card settings" role="dialog" aria-label="设置">
-      <div class="settingsWrap">
+      <div class="settingsWrap" :class="{ 'nav-open': navOpen }">
+        <button
+          v-if="navOpen"
+          type="button"
+          class="settings-veil"
+          aria-label="关闭设置菜单"
+          @click="navOpen = false"
+        ></button>
+
         <nav class="settingsNav" aria-label="设置分组">
+          <button
+            type="button"
+            class="settingsBack"
+            @click="emit('close')"
+          >
+            <Icon name="back" :size="18" />
+            <span>返回应用</span>
+          </button>
           <h2>设置</h2>
           <button
             v-for="item in navItems"
             :key="item.key"
             class="item"
             :aria-current="state.settingsTab === item.key ? 'true' : undefined"
-            @click="state.settingsTab = item.key"
+            @click="selectTab(item.key)"
           >
             <Icon :name="item.icon" :size="19" />
             {{ item.label }}
@@ -1043,9 +1090,23 @@ defineExpose({ openAgentEditor });
 
         <section class="settingsPanel">
           <div class="dhead">
+            <button
+              type="button"
+              class="ico settingsMenuBtn"
+              aria-label="打开设置菜单"
+              :aria-expanded="navOpen ? 'true' : 'false'"
+              @click="navOpen = true"
+            >
+              <Icon name="panel" :size="20" />
+            </button>
             <h2>{{ currentTitle }}</h2>
-            <button class="ico" aria-label="关闭" @click="emit('close')">
-              <Icon name="close" :size="18" />
+            <button
+              type="button"
+              class="settingsMobileBack"
+              @click="emit('close')"
+            >
+              <Icon name="back" :size="17" />
+              <span>返回应用</span>
             </button>
           </div>
 
@@ -1376,16 +1437,83 @@ defineExpose({ openAgentEditor });
 
               <div class="between section"><b>网页访问</b></div>
               <div class="block">
-                <div class="between">
-                  <div>
-                    <b>访问密码</b>
-                    <p class="info">
-                      {{ state.passwordInitialized ? '已设置 · 修改后外部登录将失效' : '尚未设置 · 外部登录当前不可用' }}
-                    </p>
-                  </div>
-                  <button class="btn" @click="openPasswordModal">
-                    {{ state.passwordInitialized ? '修改密码' : '设置密码' }}
-                  </button>
+                <div>
+                  <form class="stack" style="gap:12px" autocomplete="on" @submit.prevent="savePassword">
+                    <div class="between wrap">
+                      <div>
+                        <b>访问密码</b>
+                        <p class="info">
+                          {{ state.passwordInitialized ? '已设置 · 修改后外部登录将失效' : '尚未设置 · 外部登录当前不可用' }}
+                        </p>
+                      </div>
+                      <span class="chip" :class="state.passwordInitialized ? 'on' : ''">
+                        {{ state.passwordInitialized ? '已设置' : '未设置' }}
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      name="username"
+                      value="LiteChat"
+                      autocomplete="username"
+                      tabindex="-1"
+                      aria-hidden="true"
+                      class="sr-only"
+                      readonly
+                    />
+                    <div v-if="state.passwordInitialized && !state.trustedLan && !passwordForm.hasSavedPlain && !passwordForm.loading" class="field">
+                      <label for="settings-curr-pass">当前密码</label>
+                      <div class="secret-wrap">
+                        <input
+                          id="settings-curr-pass"
+                          v-model="passwordForm.currentPassword"
+                          :type="passwordForm.showCurrent ? 'text' : 'password'"
+                          name="current-password"
+                          class="input"
+                          placeholder="请输入当前密码"
+                          autocomplete="current-password"
+                        />
+                        <button
+                          type="button"
+                          class="ico secret-toggle"
+                          :title="passwordForm.showCurrent ? '隐藏密码' : '显示密码'"
+                          :aria-label="passwordForm.showCurrent ? '隐藏密码' : '显示密码'"
+                          @click="passwordForm.showCurrent = !passwordForm.showCurrent"
+                        >
+                          <Icon :name="passwordForm.showCurrent ? 'eyeOff' : 'eye'" :size="18" />
+                        </button>
+                      </div>
+                    </div>
+                    <div class="row">
+                      <div class="secret-wrap grow">
+                        <input
+                          id="settings-new-pass"
+                          v-model="passwordForm.newPassword"
+                          :type="passwordForm.showNew ? 'text' : 'password'"
+                          name="new-password"
+                          class="input"
+                          :placeholder="passwordForm.loading ? '正在读取当前密码…' : '至少 8 个字符'"
+                          autocomplete="new-password"
+                          aria-label="访问密码"
+                        />
+                        <button
+                          type="button"
+                          class="ico secret-toggle"
+                          :title="passwordForm.showNew ? '隐藏密码' : '显示密码'"
+                          :aria-label="passwordForm.showNew ? '隐藏密码' : '显示密码'"
+                          @click="passwordForm.showNew = !passwordForm.showNew"
+                        >
+                          <Icon :name="passwordForm.showNew ? 'eyeOff' : 'eye'" :size="18" />
+                        </button>
+                      </div>
+                      <button type="submit" class="primary" style="flex:none" :disabled="passwordForm.saving">
+                        {{ passwordForm.saving ? '保存中…' : '保存密码' }}
+                      </button>
+                    </div>
+                    <small v-if="state.passwordInitialized && !passwordForm.loading && !passwordForm.hasSavedPlain" class="info">
+                      旧密码仅存不可逆哈希，暂无法回显；重新保存后即可查看。
+                    </small>
+                    <span v-if="passwordForm.error" class="error" role="alert">{{ passwordForm.error }}</span>
+                  </form>
                 </div>
               </div>
 
@@ -1667,6 +1795,11 @@ defineExpose({ openAgentEditor });
             </select>
           </div>
         </div>
+        <div class="field">
+          <label>资料空间工具权限</label>
+          <select v-model="agentEditor.workspacePermission" class="input"><option value="off">关闭</option><option value="read">只读</option><option value="write">读写</option></select>
+        </div>
+        <TemplateEditor v-if="agentEditor.id" :key="agentEditor.id" :agent="agentEditor.id" />
         <div class="between section">
           <b>授权 MCP 工具</b>
           <input
@@ -1977,106 +2110,6 @@ defineExpose({ openAgentEditor });
           <pre>{{ shortcutExampleJson }}</pre>
         </div>
         <small>遇到网络或应用错误时，请勿将错误文本作为下一条口述发送。</small>
-      </div>
-    </div>
-  </div>
-
-  <!-- 子弹窗：设置/修改访问密码 -->
-  <div v-if="passwordModal" class="modal-overlay" style="z-index:45" @click.self="passwordModal = null">
-    <div class="modal-card" role="dialog" aria-label="设置访问密码">
-      <div class="dhead">
-        <h2>{{ state.passwordInitialized ? '修改访问密码' : '首次设置访问密码' }}</h2>
-        <button class="ico" aria-label="关闭" @click="passwordModal = null"><Icon name="close" :size="18" /></button>
-      </div>
-      <div class="body stack">
-        <div v-if="state.passwordInitialized && !state.trustedLan" class="field">
-          <label>当前密码</label>
-          <div class="secret-wrap">
-            <input
-              v-model="passwordModal.currentPassword"
-              type="text"
-              name="litechat_curr_pass_field"
-              class="input"
-              :class="{ 'secret-mask': !passwordModal.showCurrent && passwordModal.currentPassword }"
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-              data-lpignore="true"
-              data-1p-ignore="true"
-              data-form-type="other"
-            />
-            <button
-              type="button"
-              class="ico secret-toggle"
-              :title="passwordModal.showCurrent ? '隐藏密码' : '显示密码'"
-              :aria-label="passwordModal.showCurrent ? '隐藏密码' : '显示密码'"
-              @click="passwordModal.showCurrent = !passwordModal.showCurrent"
-            >
-              <Icon :name="passwordModal.showCurrent ? 'eyeOff' : 'eye'" :size="18" />
-            </button>
-          </div>
-        </div>
-        <div class="field">
-          <label>新密码</label>
-          <div class="secret-wrap">
-            <input
-              v-model="passwordModal.newPassword"
-              type="text"
-              name="litechat_new_pass_field"
-              class="input"
-              :class="{ 'secret-mask': !passwordModal.showNew && passwordModal.newPassword }"
-              placeholder="至少 8 个字符"
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-              data-lpignore="true"
-              data-1p-ignore="true"
-              data-form-type="other"
-            />
-            <button
-              type="button"
-              class="ico secret-toggle"
-              :title="passwordModal.showNew ? '隐藏密码' : '显示密码'"
-              :aria-label="passwordModal.showNew ? '隐藏密码' : '显示密码'"
-              @click="passwordModal.showNew = !passwordModal.showNew"
-            >
-              <Icon :name="passwordModal.showNew ? 'eyeOff' : 'eye'" :size="18" />
-            </button>
-          </div>
-        </div>
-        <div class="field">
-          <label>确认密码</label>
-          <div class="secret-wrap">
-            <input
-              v-model="passwordModal.confirmPassword"
-              type="text"
-              name="litechat_confirm_pass_field"
-              class="input"
-              :class="{ 'secret-mask': !passwordModal.showConfirm && passwordModal.confirmPassword }"
-              placeholder="再次输入新密码"
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-              data-lpignore="true"
-              data-1p-ignore="true"
-              data-form-type="other"
-            />
-            <button
-              type="button"
-              class="ico secret-toggle"
-              :title="passwordModal.showConfirm ? '隐藏密码' : '显示密码'"
-              :aria-label="passwordModal.showConfirm ? '隐藏密码' : '显示密码'"
-              @click="passwordModal.showConfirm = !passwordModal.showConfirm"
-            >
-              <Icon :name="passwordModal.showConfirm ? 'eyeOff' : 'eye'" :size="18" />
-            </button>
-          </div>
-        </div>
-        <span v-if="passwordModal.error" class="error" role="alert">{{ passwordModal.error }}</span>
-      </div>
-      <div class="dfoot">
-        <button class="btn" @click="passwordModal = null">取消</button>
-        <button class="primary" :disabled="passwordModal.saving" @click="savePassword">保存密码</button>
       </div>
     </div>
   </div>

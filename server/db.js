@@ -105,6 +105,25 @@ CREATE TABLE IF NOT EXISTS conversations (
 CREATE INDEX IF NOT EXISTS idx_conversations_source_updated
   ON conversations(source, deleted_at, updated_at DESC);
 
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, permission TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS workspace_nodes (
+  id TEXT PRIMARY KEY, space TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL,
+  version TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_node_path ON workspace_nodes(space,path) WHERE deleted=0;
+CREATE TABLE IF NOT EXISTS workspace_versions (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, node TEXT NOT NULL REFERENCES workspace_nodes(id) ON DELETE CASCADE,
+  path TEXT NOT NULL, storage_key TEXT, size INTEGER NOT NULL, mime TEXT NOT NULL,
+  action TEXT NOT NULL, actor TEXT NOT NULL, created INTEGER NOT NULL, conversation TEXT, message TEXT,
+  call_id TEXT, source_version TEXT, digest TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_node_history ON workspace_versions(node,seq DESC);
+CREATE TABLE IF NOT EXISTS workspace_templates (
+  agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE, version TEXT NOT NULL, entries TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY,
   conversation_id TEXT NOT NULL,
@@ -276,6 +295,27 @@ export function initDb(customPath = null) {
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec('PRAGMA busy_timeout = 5000;');
+  if (targetPath !== ':memory:' && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_files'").get()
+    && !db.prepare('PRAGMA table_info(workspace_files)').all().some(column => column.name === 'node_id')) {
+    const backupDir = fs.mkdtempSync(path.join(path.dirname(targetPath), 'before-workspace-'));
+    try {
+      db.prepare('VACUUM INTO ?').run(path.join(backupDir, 'database.sqlite'));
+      for (const row of db.prepare(`SELECT f.conversation_id,f.storage_key,f.size_bytes FROM workspace_files f
+        JOIN conversations c ON c.id=f.conversation_id WHERE f.deleted_at IS NULL AND c.deleted_at IS NULL`).all()) {
+        if (!/^[\w-]+$/.test(row.conversation_id) || !/^(uploads|outputs|tools)\/[\w-]+\.[\w]+$/.test(row.storage_key)) throw new Error('旧附件路径异常，已停止迁移');
+        const source = path.join(config.workspacesDir, row.conversation_id, row.storage_key);
+        if (!fs.existsSync(source)) continue;
+        if (fs.realpathSync(source) !== path.join(fs.realpathSync(config.workspacesDir), row.conversation_id, row.storage_key)) throw new Error('旧附件路径异常，已停止迁移');
+        const target = path.join(backupDir, 'workspaces', row.conversation_id, row.storage_key);
+        fs.mkdirSync(path.dirname(target), { recursive:true });
+        fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+        if (!fs.readFileSync(source).equals(fs.readFileSync(target))) throw new Error('旧附件备份校验失败，已停止迁移');
+      }
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
   db.exec(schemaSql);
 
   migrateSchema(db);
@@ -305,6 +345,11 @@ function migrateSchema(db) {
   ensureColumn('messages', 'duration_ms', 'INTEGER');
   // 工具在助手正文中的插入位置，旧记录从结构化输出恢复
   ensureColumn('tool_calls', 'text_offset', 'INTEGER');
+  ensureColumn('agents', 'workspace_permission', "TEXT NOT NULL DEFAULT 'off'");
+  ensureColumn('conversations', 'project_id', 'TEXT REFERENCES projects(id)');
+  ensureColumn('workspace_files', 'node_id', 'TEXT');
+  ensureColumn('workspace_files', 'file_version', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_project_chats ON conversations(project_id,deleted_at)');
 }
 
 /**

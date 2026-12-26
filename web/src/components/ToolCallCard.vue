@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import Icon from './Icon.vue';
 import { toolStateLabels } from '../lib/format.js';
 import { formatToolData, previewToolArgs } from '../lib/toolCalls.js';
-import { confirmToolCall, isActiveReadOnly, state } from '../lib/store.js';
+import { confirmToolCall, isActiveReadOnly, openLibrary, state } from '../lib/store.js';
 
 const props = defineProps({ call: { type: Object, required: true } });
 defineEmits(['copy']);
@@ -53,6 +53,10 @@ const sections = computed(() => {
         </div>
       </div>
     </details>
+    <div v-if="call.serviceId==='workspace' && call.args?.path" class="actions wrap">
+      <button class="btn" @click="openLibrary({conversationId:call.conversationId,path:call.args.targetPath || call.args.path})"><Icon name="file" :size="14" />打开文件</button>
+      <button v-if="call.state==='pending' && ['workspace_write','workspace_edit','workspace_delete'].includes(call.toolName)" class="btn" @click="openLibrary({conversationId:call.conversationId,path:call.args.path,proposal:call.id})">查看差异</button>
+    </div>
     <div v-if="call.state === 'pending' && !isActiveReadOnly" class="actions wrap">
       <button class="primary" :disabled="!state.online" @click.stop="confirmToolCall(call.id, true)">同意执行</button>
       <button class="btn" :disabled="!state.online" @click.stop="confirmToolCall(call.id, false)">拒绝</button>

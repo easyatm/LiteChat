@@ -3,15 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { getDb, runTransaction } from '../db.js';
-import { getTextMimeByExt, inspectImageBuffer, inspectTextBuffer } from './imageHelper.js';
-
-// 独立会话工作目录管理与附件归档（防路径穿越、防符号链接越界）
-
-const originDirMap = {
-  upload: 'uploads',
-  output: 'outputs',
-  tool: 'tools',
-};
+import { allowedTextExts, inspectImageBuffer, inspectTextBuffer } from './imageHelper.js';
+import { byId, digest, disk, findSpaceDirs, historyDir, mutate, one, publish, rollbackBatch, run, snapshot, spaceFor, uid, uniquePath } from './workspace.js';
 
 const originLabelMap = {
   upload: '用户上传',
@@ -62,19 +55,15 @@ export function sanitizeDisplayName(rawName) {
 }
 
 /**
- * 确保存储会话工作目录及三个分区目录存在
+ * 确保会话所属资料空间存在
  */
 export function ensureConversationWorkspace(conversationId) {
   ensureBaseDirs();
   if (!conversationId || !/^[a-zA-Z0-9_-]{4,64}$/.test(conversationId)) {
     throw new Error('无效的会话标识');
   }
-  const convRoot = assertInsideRoot(config.workspacesDir, path.join(config.workspacesDir, conversationId));
+  const convRoot = disk(spaceFor(conversationId));
   fs.mkdirSync(convRoot, { recursive: true });
-  for (const sub of Object.values(originDirMap)) {
-    const subDir = assertInsideRoot(convRoot, path.join(convRoot, sub));
-    fs.mkdirSync(subDir, { recursive: true });
-  }
   getDb().prepare('UPDATE conversations SET workspace_ready = 1 WHERE id = ?').run(conversationId);
   return convRoot;
 }
@@ -93,7 +82,7 @@ export function saveDraftUpload(buffer, originalName) {
   if (isImageExt) {
     inspected = inspectImageBuffer(buffer);
     isImage = true;
-  } else if (['.txt', '.md', '.csv', '.json'].includes(ext)) {
+  } else if (allowedTextExts.has(ext)) {
     inspected = inspectTextBuffer(buffer, ext);
   } else {
     // 尝试按魔数识别未带正确扩展名的图片，避免伪造扩展名放行
@@ -104,7 +93,7 @@ export function saveDraftUpload(buffer, originalName) {
     } else {
       return {
         ok: false,
-        error: '仅支持 PNG、JPEG、GIF、WebP 图片（≤10 MB）或 UTF-8 的 TXT、MD、CSV、JSON 文本（≤1 MB）',
+        error: '仅支持 PNG、JPEG、GIF、WebP 图片（≤10 MB）或 UTF-8 的 TXT、MD、CSV、JSON、HTML、CSS、JS、SVG（≤1 MB）',
       };
     }
   }
@@ -200,15 +189,13 @@ export function deleteDraftFile(draftId) {
 /**
  * 校验并归档草稿附件到会话工作目录（原子写入后发布索引）
  */
-export function archiveDraftsToConversation({ conversationId, messageId, draftIds }) {
-  if (!Array.isArray(draftIds) || draftIds.length === 0) return [];
-  if (draftIds.length > config.maxAttachmentsPerMessage) {
+export function archiveDraftsToConversation({ conversationId, messageId, draftIds, references = [], directory = '' }) {
+  if (draftIds.length + references.length > config.maxAttachmentsPerMessage) {
     throw new Error(`每次最多附带 ${config.maxAttachmentsPerMessage} 个附件`);
   }
   const uniqueIds = [...new Set(draftIds)];
   const db = getDb();
-  const convRoot = ensureConversationWorkspace(conversationId);
-  const uploadDir = assertInsideRoot(convRoot, path.join(convRoot, originDirMap.upload));
+  const space = spaceFor(conversationId);
 
   // 先校验所有草稿存在且未过期
   const items = [];
@@ -220,77 +207,37 @@ export function archiveDraftsToConversation({ conversationId, messageId, draftId
     items.push(draft);
   }
 
-  const archived = [];
   const copiedPaths = [];
   try {
-    for (const { row, filePath } of items) {
-      const fileId = `fil_${crypto.randomBytes(12).toString('base64url')}`;
-      const storageKey = `${originDirMap.upload}/${fileId}${row.ext}`;
-      const destPath = assertInsideRoot(uploadDir, path.join(convRoot, storageKey));
-      fs.copyFileSync(filePath, destPath);
-      copiedPaths.push(destPath);
-      archived.push({ fileId, storageKey, row, srcPath: filePath });
-    }
-
-    const now = Date.now();
     const published = runTransaction((tx) => {
       const out = [];
-      for (const item of archived) {
-        tx.prepare(
-          `INSERT INTO workspace_files(id, conversation_id, message_id, origin, original_name, storage_key, mime_type, ext, size_bytes, is_image, width, height, created_at)
-           VALUES (?, ?, ?, 'upload', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(
-          item.fileId,
-          conversationId,
-          messageId,
-          item.row.original_name,
-          item.storageKey,
-          item.row.mime_type,
-          item.row.ext,
-          item.row.size_bytes,
-          item.row.is_image,
-          item.row.width,
-          item.row.height,
-          now,
-        );
-        tx.prepare('DELETE FROM draft_uploads WHERE id = ?').run(item.row.id);
-        out.push({
-          id: item.fileId,
-          conversationId,
-          messageId,
-          origin: 'upload',
-          originLabel: originLabelMap.upload,
-          name: item.row.original_name,
-          mimeType: item.row.mime_type,
-          ext: item.row.ext,
-          sizeBytes: item.row.size_bytes,
-          isImage: Boolean(item.row.is_image),
-          width: item.row.width,
-          height: item.row.height,
-          createdAt: now,
-        });
+      for (const ref of references) {
+        const node = byId(ref.id);
+        if (node?.space !== space || node.deleted || !ref.version) throw new Error('无效的文件引用');
+        out.push(linkFile(conversationId, messageId, node, ref.version));
+      }
+      for (const { row, filePath } of items) {
+        const name = directory ? `${directory}/${row.original_name}` : row.original_name;
+        const node = mutate(space, { action: 'create', path: uniquePath(space, name), bytes: fs.readFileSync(filePath) },
+          { action: 'upload', conversation: conversationId, message: messageId }, copiedPaths);
+        out.push(linkFile(conversationId, messageId, node, node.version, row));
+        tx.prepare('DELETE FROM draft_uploads WHERE id = ?').run(row.id);
       }
       return out;
     }, db);
 
     // 事务成功后删除草稿磁盘文件
-    for (const item of archived) {
+    for (const item of items) {
       try {
-        if (fs.existsSync(item.srcPath)) fs.unlinkSync(item.srcPath);
+        fs.unlinkSync(item.filePath);
       } catch {
         // 忽略清理失败
       }
     }
     return published;
   } catch (err) {
-    // 任一步失败则清理已复制文件
-    for (const p of copiedPaths) {
-      try {
-        if (fs.existsSync(p)) fs.unlinkSync(p);
-      } catch {
-        // 忽略清理失败
-      }
-    }
+    // 任一步失败则回滚已写入文件
+    rollbackBatch(copiedPaths);
     throw err;
   }
 }
@@ -303,100 +250,63 @@ export function saveWorkspaceArtifact({ conversationId, messageId, origin, origi
     throw new Error('无效的产物来源');
   }
   const displayName = sanitizeDisplayName(originalName);
-  let ext = path.extname(displayName).toLowerCase();
-  const isImageExt = ['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext);
-
-  let mimeType;
-  let isImage = false;
-  let width = null;
-  let height = null;
-
-  if (isImageExt) {
-    const img = inspectImageBuffer(buffer);
-    if (!img.ok) throw new Error(img.error);
-    mimeType = img.mime;
-    ext = img.ext;
-    isImage = true;
-    width = img.width;
-    height = img.height;
-  } else {
-    if (!['.txt', '.md', '.csv', '.json'].includes(ext)) {
-      ext = '.txt';
-    }
-    const txt = inspectTextBuffer(buffer, ext);
-    if (!txt.ok) throw new Error(txt.error);
-    mimeType = txt.mime || getTextMimeByExt(ext);
-  }
-
-  const convRoot = ensureConversationWorkspace(conversationId);
-  const subDir = originDirMap[origin];
-  const fileId = `fil_${crypto.randomBytes(12).toString('base64url')}`;
-  const storageKey = `${subDir}/${fileId}${ext}`;
-  const targetPath = assertInsideRoot(convRoot, path.join(convRoot, storageKey));
-  const tmpPath = `${targetPath}.tmp`;
-
+  const space = spaceFor(conversationId);
+  const created = [];
   try {
-    fs.writeFileSync(tmpPath, buffer);
-    fs.renameSync(tmpPath, targetPath);
+    return runTransaction(() => {
+      const node = mutate(space, { action: 'create', path: uniquePath(space, displayName), bytes: buffer },
+        { action: origin, actor: getOriginLabel(origin), conversation: conversationId, message: messageId }, created);
+      return linkFile(conversationId, messageId, node, node.version, {}, origin);
+    });
   } catch (err) {
-    try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-    } catch {
-      // 忽略
-    }
+    rollbackBatch(created);
     throw err;
   }
+}
 
-  const now = Date.now();
-  try {
-    getDb()
-      .prepare(
-        `INSERT INTO workspace_files(id, conversation_id, message_id, origin, original_name, storage_key, mime_type, ext, size_bytes, is_image, width, height, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        fileId,
-        conversationId,
-        messageId,
-        origin,
-        displayName,
-        storageKey,
-        mimeType,
-        ext,
-        buffer.length,
-        isImage ? 1 : 0,
-        width,
-        height,
-        now,
-      );
-  } catch (err) {
-    try {
-      if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
-    } catch {
-      // 忽略
+function linkFile(conversation, message, node, version, image = {}, origin = 'upload') {
+  const { entry } = snapshot(node, version);
+  const id = uid('ref');
+  run(`INSERT INTO workspace_files(id,conversation_id,message_id,origin,original_name,storage_key,mime_type,ext,size_bytes,is_image,width,height,created_at,node_id,file_version)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, conversation, message, origin, entry.path, entry.storage_key, entry.mime,
+    path.extname(entry.path), entry.size, Number(entry.mime.startsWith('image/')), image.width || null, image.height || null, Date.now(), node.id, version);
+  return formatFileDto(one('SELECT * FROM workspace_files WHERE id=?', id));
+}
+
+export function migrateAttachments() {
+  const rows = getDb().prepare(`SELECT f.* FROM workspace_files f JOIN conversations c ON c.id=f.conversation_id
+    WHERE f.node_id IS NULL AND f.deleted_at IS NULL AND c.deleted_at IS NULL ORDER BY f.created_at,f.id`).all();
+  if (!rows.length) return;
+  runTransaction(() => {
+    for (const row of rows) {
+      const space = spaceFor(row.conversation_id);
+      const legacyPath = path.join(config.workspacesDir, space, row.storage_key);
+      const currentPath = disk(space, row.storage_key);
+      const filePath = fs.existsSync(currentPath) ? currentPath : legacyPath;
+      if (!fs.existsSync(filePath) || fs.statSync(filePath).size !== row.size_bytes) {
+        console.warn('附件缺失或大小异常，保留旧索引', row.id);
+        continue;
+      }
+      const bytes = fs.readFileSync(filePath);
+      const name = uniquePath(space, sanitizeDisplayName(row.original_name).replace(/[\x00-\x1f]|\.+$/g, '_'));
+      const targetPath = disk(space, name);
+      if (path.resolve(filePath) !== path.resolve(targetPath)) {
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        fs.copyFileSync(filePath, targetPath);
+      }
+      const node = publish(space, { id: row.id, path: name, kind: 'file', storage_key: name,
+        mime: row.mime_type, size: row.size_bytes, digest: digest(bytes) },
+      { action: row.origin, conversation: row.conversation_id, message: row.message_id, created: row.created_at, actor: getOriginLabel(row.origin) });
+      run('UPDATE conversations SET workspace_ready=1 WHERE id=? AND project_id IS NULL', space);
+      run('UPDATE workspace_files SET node_id=?,file_version=? WHERE id=?', node.id, node.version, row.id);
     }
-    throw err;
-  }
-
-  return formatFileDto({
-    id: fileId,
-    conversation_id: conversationId,
-    message_id: messageId,
-    origin,
-    original_name: displayName,
-    mime_type: mimeType,
-    ext,
-    size_bytes: buffer.length,
-    is_image: isImage ? 1 : 0,
-    width,
-    height,
-    created_at: now,
   });
 }
 
 export function formatFileDto(row) {
   return {
-    id: row.id,
+    id: row.node_id || row.id,
+    version: row.file_version,
     conversationId: row.conversation_id,
     messageId: row.message_id || '',
     origin: row.origin,
@@ -415,20 +325,11 @@ export function formatFileDto(row) {
 /**
  * 根据资源 ID 获取受控文件元信息和真实磁盘路径（校验会话与索引未删除）
  */
-export function getWorkspaceFileById(fileId) {
-  const row = getDb()
-    .prepare(
-      `SELECT f.*, c.title AS conv_title, c.source AS conv_source, c.deleted_at AS conv_deleted_at
-       FROM workspace_files f
-       JOIN conversations c ON c.id = f.conversation_id
-       WHERE f.id = ? AND f.deleted_at IS NULL AND c.deleted_at IS NULL`,
-    )
-    .get(fileId);
-  if (!row) return null;
-  const convRoot = assertInsideRoot(config.workspacesDir, path.join(config.workspacesDir, row.conversation_id));
-  const filePath = assertInsideRoot(convRoot, path.join(convRoot, row.storage_key));
-  if (!fs.existsSync(filePath)) return null;
-  return { row, filePath };
+export function getWorkspaceFileById(fileId, version) {
+  const node = byId(fileId);
+  if (!node || (node.deleted && !version)) return null;
+  const { entry, filePath } = snapshot(node, version);
+  return { row: { original_name: path.posix.basename(entry.path), mime_type: entry.mime, is_image: entry.mime.startsWith('image/') }, filePath };
 }
 
 /**
@@ -436,7 +337,7 @@ export function getWorkspaceFileById(fileId) {
  */
 export function readWorkspaceFileForModel(fileRowOrId) {
   const id = typeof fileRowOrId === 'string' ? fileRowOrId : fileRowOrId.id;
-  const found = getWorkspaceFileById(id);
+  const found = getWorkspaceFileById(id, fileRowOrId.version);
   if (!found) return null;
   const buf = fs.readFileSync(found.filePath);
   if (found.row.is_image) {
@@ -572,14 +473,19 @@ export function queryWorkspaceFiles({ conversationId = '', origin = '', q = '', 
 }
 
 /**
- * 清理指定会话的工作目录（用于删除对话后回收磁盘空间）
+ * 清理指定会话或项目的工作目录与历史副本（兼容带日期前缀目录和旧版纯 ID 目录）
  */
 export function removeConversationWorkspaceDir(conversationId) {
   if (!conversationId || !/^[a-zA-Z0-9_-]{4,64}$/.test(conversationId)) return false;
-  const convRoot = path.join(config.workspacesDir, conversationId);
-  if (!fs.existsSync(convRoot)) return true;
-  const safeRoot = assertInsideRoot(config.workspacesDir, convRoot);
-  fs.rmSync(safeRoot, { recursive: true, force: true });
+  for (const convRoot of findSpaceDirs(conversationId)) {
+    const safeRoot = assertInsideRoot(config.workspacesDir, convRoot);
+    fs.rmSync(safeRoot, { recursive: true, force: true });
+  }
+  const histRoot = path.join(historyDir(), conversationId);
+  if (fs.existsSync(histRoot)) {
+    const safeHist = assertInsideRoot(historyDir(), histRoot);
+    fs.rmSync(safeHist, { recursive: true, force: true });
+  }
   return true;
 }
 

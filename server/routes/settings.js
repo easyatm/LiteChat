@@ -90,6 +90,7 @@ function listAgentsDto(db = getDb()) {
     modelId: a.model_id,
     reasoningEffort: a.reasoning_effort || '',
     webPolicy: a.web_policy,
+    workspacePermission: a.workspace_permission,
     siriPolicy: a.siri_policy,
     allowedToolIds: byAgent.get(a.id) || [],
   }));
@@ -391,6 +392,10 @@ function saveAgent(req, res, id) {
         `INSERT INTO agents(id, name, icon, prompt, provider_id, model_id, reasoning_effort, web_policy, siri_policy, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(agentId, name, icon, prompt, providerId, modelId, reasoningEffort, webPolicy, siriPolicy, now, now);
+    }
+
+    if (['off', 'read', 'write'].includes(req.body.workspacePermission)) {
+      tx.prepare('UPDATE agents SET workspace_permission=? WHERE id=?').run(req.body.workspacePermission, agentId);
     }
 
     // 重建工具授权列表（仅接受真实存在的 tool_id）

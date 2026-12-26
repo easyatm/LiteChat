@@ -10,6 +10,7 @@ import {
   stopConversationJob,
 } from '../services/chat.js';
 import { removeConversationWorkspaceDir } from '../services/files.js';
+import { changes } from '../services/workspace.js';
 import { normalizeReasoningEffort } from '../services/upstream.js';
 import { requireSameOriginAndCsrf, requireWebAuth } from './middleware.js';
 
@@ -27,11 +28,15 @@ router.get('/', (req, res) => {
 
   const params = [];
   let sql = `SELECT * FROM conversations WHERE deleted_at IS NULL`;
+  if (req.query.project_id) {
+    sql += ' AND project_id = ?';
+    params.push(String(req.query.project_id));
+  } else if (!q) sql += ' AND project_id IS NULL';
   if (source === 'web' || source === 'siri') {
     sql += ' AND source = ?';
     params.push(source);
   }
-  sql += ' ORDER BY updated_at DESC LIMIT 300';
+  sql += ' ORDER BY updated_at DESC';
 
   let rows = db.prepare(sql).all(...params);
 
@@ -55,8 +60,8 @@ router.get('/', (req, res) => {
   const counts = new Map(
     db
       .prepare(
-        `SELECT conversation_id, COUNT(*) AS cnt FROM workspace_files
-         WHERE deleted_at IS NULL GROUP BY conversation_id`,
+        `SELECT space AS conversation_id, COUNT(*) AS cnt FROM workspace_nodes
+         WHERE kind='file' GROUP BY space`,
       )
       .all()
       .map((r) => [r.conversation_id, r.cnt]),
@@ -83,7 +88,7 @@ router.get('/:id', (req, res) => {
     return;
   }
   const fileCountRow = db
-    .prepare('SELECT COUNT(*) AS cnt FROM workspace_files WHERE conversation_id = ? AND deleted_at IS NULL')
+    .prepare("SELECT COUNT(*) AS cnt FROM workspace_nodes WHERE space=? AND kind='file'")
     .get(conv.id);
 
   res.json({
@@ -209,13 +214,15 @@ router.delete('/:id', (req, res) => {
 
   const now = Date.now();
   runTransaction((tx) => {
+    if (!conv.project_id) tx.prepare('DELETE FROM workspace_nodes WHERE space=?').run(conv.id);
     tx.prepare('UPDATE workspace_files SET deleted_at = ? WHERE conversation_id = ?').run(now, conv.id);
     tx.prepare('UPDATE conversations SET deleted_at = ? WHERE id = ?').run(now, conv.id);
   }, db);
 
   let cleanupWarning = '';
+  if (!conv.project_id) changes.emit('change', { space:conv.id, action:'removed' });
   try {
-    removeConversationWorkspaceDir(conv.id);
+    if (!conv.project_id) removeConversationWorkspaceDir(conv.id);
   } catch {
     cleanupWarning = '对话记录已删除，工作目录清理失败，可稍后重试清理';
   }

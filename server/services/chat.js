@@ -1,9 +1,10 @@
+import { byId, importTemplate } from './workspace.js';
+import { executeWorkspaceTool, workspaceTools } from './workspaceTools.js';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { getDb, getSetting, runTransaction } from '../db.js';
 import {
   archiveDraftsToConversation,
-  ensureConversationWorkspace,
   formatFileDto,
   readWorkspaceFileForModel,
 } from './files.js';
@@ -196,6 +197,7 @@ export function formatConversationDto(c) {
     externalSessionId: c.external_session_id || null,
     title: c.title,
     agentId: c.agent_id || null,
+    projectId: c.project_id || '',
     agentName: c.agent_name_snapshot,
     agentIcon: c.agent_icon_snapshot || 'bot',
     providerId: c.provider_id,
@@ -283,7 +285,7 @@ export function expirePendingToolCalls() {
       }
       continue;
     }
-    const authorized = getAuthorizedToolsForAgent(conv.agent_id, db);
+    const authorized = getAuthorizedToolsForAgent(conv.agent_id, db).concat(workspaceTools(row.conversation_id));
     const stillAllowed = authorized.some((t) => t.tool_id === row.tool_id);
     if (!stillAllowed) {
       const updated = db
@@ -312,7 +314,7 @@ function checkToolStillAuthorized(conversationId, toolCallRow) {
   if (toolCallRow.expires_at && toolCallRow.expires_at <= Date.now()) {
     return { ok: false, state: 'expired', reason: '确认已过期，未执行操作' };
   }
-  const authorized = getAuthorizedToolsForAgent(conv.agent_id, db);
+  const authorized = getAuthorizedToolsForAgent(conv.agent_id, db).concat(workspaceTools(conv.id));
   const matched = authorized.find((t) => t.tool_id === toolCallRow.tool_id);
   if (!matched) {
     return { ok: false, state: 'invalidated', reason: '工具授权已失效或服务已停用，未执行操作' };
@@ -479,6 +481,7 @@ export function conversationHasImages(conversationId) {
  */
 export function createConversation({
   source,
+  projectId = '',
   externalSessionId = null,
   title,
   agent,
@@ -509,7 +512,7 @@ export function createConversation({
     now,
     now,
   );
-  ensureConversationWorkspace(id);
+  if (projectId) db.prepare('UPDATE conversations SET project_id=? WHERE id=?').run(projectId, id);
   return db.prepare('SELECT * FROM conversations WHERE id = ?').get(id);
 }
 
@@ -522,7 +525,7 @@ function buildUserContentParts(text, archivedFiles) {
     content.push({ type: 'input_text', text });
   }
   for (const file of archivedFiles) {
-    const loaded = readWorkspaceFileForModel(file.id);
+    const loaded = readWorkspaceFileForModel(file);
     if (!loaded) continue;
     if (loaded.isImage) {
       content.push({ type: 'input_image', image_url: loaded.dataUrl });
@@ -575,7 +578,7 @@ async function runAssistantLoop({
     api_key_enc: modelRow.api_key_enc,
   };
   const policy = entry === 'siri' ? agent.siri_policy : agent.web_policy;
-  const authTools = modelRow.supports_tools ? getAuthorizedToolsForAgent(agent.id, db) : [];
+  const authTools = modelRow.supports_tools ? getAuthorizedToolsForAgent(agent.id, db).concat(workspaceTools(conversation.id)) : [];
   const { defs: toolDefs, toolMap } = toResponsesTools(authTools);
 
   let accumulatedText = db.prepare('SELECT content_text FROM messages WHERE id = ?').get(assistantMsgId)?.content_text || '';
@@ -742,7 +745,7 @@ async function runAssistantLoop({
         }
 
         // 执行前再次校验当前助手授权和输入 schema
-        const freshAuth = getAuthorizedToolsForAgent(agent.id, db).find((t) => t.tool_id === mapped.tool_id);
+        const freshAuth = getAuthorizedToolsForAgent(agent.id, db).concat(workspaceTools(conversation.id)).find(tool => tool.tool_id === mapped.tool_id);
         if (!freshAuth) {
           appendResponseItem({
             conversationId: conversation.id,
@@ -777,7 +780,8 @@ async function runAssistantLoop({
         const textOffset = accumulatedText.length - resp.text.length + fc.textOffset;
         const now = Date.now();
 
-        if (policy === 'manual') {
+        const protectedChange = freshAuth.write && freshAuth.tool_name !== 'workspace_mkdir' && parsedArgs.expectedVersion !== null;
+        if (policy === 'manual' || protectedChange) {
           const promptText =
             entry === 'siri'
               ? buildSiriConfirmPrompt(freshAuth.service_name, freshAuth.tool_name, parsedArgs)
@@ -866,12 +870,9 @@ async function runAssistantLoop({
         let resultText = '';
         let nextState = 'completed';
         try {
-          const execRes = await mcpManager.executeTool(
-            freshAuth,
-            freshAuth.tool_name,
-            parsedArgs,
-            controller.signal,
-          );
+          const execRes = freshAuth.service_id === 'workspace'
+            ? executeWorkspaceTool(conversation, freshAuth.tool_name, parsedArgs, tcId, assistantMsgId)
+            : await mcpManager.executeTool(freshAuth, freshAuth.tool_name, parsedArgs, controller.signal);
           resultText = execRes.text;
           nextState = execRes.isError ? 'failed' : 'completed';
         } catch (err) {
@@ -1022,6 +1023,10 @@ async function runAssistantLoop({
  */
 export async function handleWebChatSend({
   conversationId = '',
+  projectId = '',
+  references = [],
+  templateVersion = '',
+  directory = '',
   agentId = '',
   providerId = '',
   modelId = '',
@@ -1033,7 +1038,8 @@ export async function handleWebChatSend({
   const db = getDb();
   const cleanText = String(text || '').trim();
   const ids = Array.isArray(draftIds) ? draftIds.filter(Boolean) : [];
-  if (!cleanText && ids.length === 0) {
+  if (!Array.isArray(references) || references.length + ids.length > config.maxAttachmentsPerMessage) throw new Error('附件数量无效');
+  if (!cleanText && ids.length === 0 && !references.length) {
     throw Object.assign(new Error('请输入消息或添加附件'), { status: 400 });
   }
   if (cleanText.length > config.maxTextInputChars) {
@@ -1090,17 +1096,24 @@ export async function handleWebChatSend({
     throw Object.assign(new Error('所选模型不可用，请在「上游与模型」中检查配置'), { status: 400 });
   }
 
-  // 若新建会话，先落盘并创建独立工作目录
+  if (projectId && (!db.prepare('SELECT id FROM projects WHERE id=?').get(projectId) || (conversation && conversation.project_id !== projectId))) throw new Error('项目不存在或会话归属不符');
+  for (const reference of references) {
+    const node = byId(reference.id);
+    if (!node || node.space !== (conversation?.project_id || conversationId || projectId)) throw new Error('文件不属于当前空间');
+    if (node.mime.startsWith('image/') && !modelRow.supports_vision) throw new Error('当前模型不支持图片');
+  }
   if (!conversation) {
     const title = cleanText.slice(0, 24) || '新附件对话';
     conversation = createConversation({
       source: 'web',
+      projectId,
       title,
       agent,
       providerId: modelRow.provider_id,
       modelId: modelRow.model_id,
       reasoningEffort: normalizeReasoningEffort(reasoningEffort || agent.reasoning_effort || ''),
     });
+    if (!projectId && templateVersion) importTemplate(conversation.id, agent.id, templateVersion);
   } else if (typeof reasoningEffort === 'string') {
     const nextEffort = normalizeReasoningEffort(reasoningEffort);
     if (nextEffort !== (conversation.reasoning_effort || '')) {
@@ -1143,12 +1156,14 @@ export async function handleWebChatSend({
 
   // 归档草稿附件到本会话工作目录
   let archivedFiles = [];
-  if (ids.length > 0) {
+  if (ids.length > 0 || references.length) {
     try {
       archivedFiles = archiveDraftsToConversation({
         conversationId: conversation.id,
         messageId: userMsgId,
         draftIds: ids,
+        references,
+        directory,
       });
     } catch (err) {
       db.prepare('DELETE FROM messages WHERE id = ?').run(userMsgId);
@@ -1395,12 +1410,9 @@ export async function handleWebToolConfirm({ conversationId, toolCallId, approve
       const parsedArgs = safeJsonParse(tc.args_json, {});
       let nextState = 'completed';
       try {
-        const execRes = await mcpManager.executeTool(
-          authCheck.tool,
-          tc.tool_name,
-          parsedArgs,
-          controller.signal,
-        );
+        const execRes = authCheck.tool.service_id === 'workspace'
+          ? executeWorkspaceTool(conv, tc.tool_name, parsedArgs, tc.id, tc.message_id)
+          : await mcpManager.executeTool(authCheck.tool, tc.tool_name, parsedArgs, controller.signal);
         resultText = execRes.text;
         nextState = execRes.isError ? 'failed' : 'completed';
       } catch (err) {

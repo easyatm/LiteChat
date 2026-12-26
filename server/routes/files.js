@@ -115,7 +115,7 @@ router.get('/', (req, res) => {
 router.get('/:id', (req, res) => {
   let found = null;
   try {
-    found = getWorkspaceFileById(req.params.id);
+    found = getWorkspaceFileById(req.params.id, req.query.version);
   } catch {
     res.status(403).json({ error: '拒绝访问非法文件路径' });
     return;

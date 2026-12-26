@@ -496,6 +496,7 @@ async function removeDraftAttachment(index) {
   const item = state.draftAttachments[index];
   if (!item) return;
   state.draftAttachments.splice(index, 1);
+  if (item.version) return;
   try {
     await apiRequest(`/api/files/drafts/${item.id}`, { method: 'DELETE' });
   } catch {
@@ -626,7 +627,7 @@ function handleDeleteActiveChat() {
   if (!chat) return;
   openConfirm({
     title: '删除对话',
-    message: `删除「${chat.title}」及其消息和工作文件夹（${chat.fileCount || 0} 个文件）？此操作无法撤销。`,
+    message: chat.projectId ? `删除「${chat.title}」及其消息？保留项目文件和时间线。` : `删除「${chat.title}」及其消息和工作文件夹（${chat.fileCount || 0} 个文件）？此操作无法撤销。`,
     confirmText: '删除',
     danger: true,
     onConfirm: async () => {
@@ -659,13 +660,24 @@ onBeforeUnmount(() => {
   stopVoice();
   resizeObserver?.disconnect();
 });
+async function toggleTemplate() {
+  moreMenuRect.value = null;
+  if (state.templateVersion) { state.templateVersion = ''; return; }
+  const agent = selectedAgent.value;
+  try {
+    const data = await apiRequest(`/api/settings/agents/${agent.id}/template`);
+    if (!data.entries.length) return showToast('当前助手未配置模板');
+    if (selectedAgent.value?.id === agent.id && confirm(`首次发送时导入以下文件？\n${data.entries.map(item => item.path).join('\n')}`)) state.templateVersion = data.version;
+  } catch (error) { showToast(error.message); }
+}
+watch(() => state.selectedAgentId, () => { state.templateVersion = ''; });
 </script>
 
 <template>
   <main :class="{ welcome: isWelcome }" :style="{ '--box': `${dockHeight}px` }">
     <header class="top between">
       <button
-        v-if="state.sidebarCollapsed"
+        v-if="state.sidebarCollapsed && !state.project"
         class="ico desktop"
         aria-label="展开历史栏"
         title="展开历史栏"
@@ -674,7 +686,7 @@ onBeforeUnmount(() => {
         <Icon name="panel" :size="21" />
       </button>
       <button
-        class="ico mobile"
+        v-if="!state.project" class="ico mobile"
         aria-label="展开历史栏"
         title="展开历史栏"
         @click="openSidebar"
@@ -775,9 +787,9 @@ onBeforeUnmount(() => {
                   v-for="file in msg.files"
                   :key="file.id"
                   :title="file.name"
-                  @click.stop="openLibrary({ conversationId: state.activeChatId, fileId: file.id })"
+                  @click.stop="openLibrary({ conversationId: state.activeChatId, fileId: file.id, version: file.version })"
                 >
-                  <img v-if="file.isImage" :src="`/api/files/${file.id}`" :alt="file.name" />
+                  <img v-if="file.isImage" :src="`/api/files/${file.id}?version=${file.version}`" :alt="file.name" />
                   <template v-else>
                     <Icon name="file" :size="17" />
                     <span class="ell">{{ file.name }}</span>
@@ -849,9 +861,9 @@ onBeforeUnmount(() => {
                     v-for="file in msg.files"
                     :key="file.id"
                     :title="file.name"
-                    @click.stop="openLibrary({ conversationId: state.activeChatId, fileId: file.id })"
+                    @click.stop="openLibrary({ conversationId: state.activeChatId, fileId: file.id, version: file.version })"
                   >
-                    <img v-if="file.isImage" :src="`/api/files/${file.id}`" :alt="file.name" />
+                    <img v-if="file.isImage" :src="`/api/files/${file.id}?version=${file.version}`" :alt="file.name" />
                     <template v-else>
                       <Icon name="file" :size="17" />
                       <span class="ell">{{ file.name }}</span>
@@ -968,11 +980,11 @@ onBeforeUnmount(() => {
               <div v-for="(file, i) in state.draftAttachments" :key="file.id" class="thumb">
                 <button
                   :title="file.name"
-                  @click="state.draftPreview = file"
+                  @click="file.version ? openLibrary({conversationId:state.activeChatId,fileId:file.id,version:file.version}) : state.draftPreview = file"
                 >
                   <img
                     v-if="file.isImage"
-                    :src="`/api/files/drafts/${file.id}`"
+                    :src="file.version ? `/api/files/${file.id}?version=${file.version}` : `/api/files/drafts/${file.id}`"
                     :alt="file.name"
                   />
                   <template v-else>
@@ -1017,7 +1029,7 @@ onBeforeUnmount(() => {
                   hidden
                   type="file"
                   multiple
-                  accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json"
+                  accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json,.html,.css,.js,.svg"
                   @change="onFileChange"
                 />
                 <button
@@ -1282,7 +1294,7 @@ onBeforeUnmount(() => {
     <!-- 工具菜单 -->
     <PopMenu
       v-if="toolMenuRect"
-      :title="`MCP 工具 · ${policyLabels[selectedAgent?.webPolicy] || '手动确认'}`"
+      :title="`工具 · ${policyLabels[selectedAgent?.webPolicy] || '手动确认'}`"
       :anchor-rect="toolMenuRect"
       @close="toolMenuRect = null"
     >
@@ -1325,10 +1337,11 @@ onBeforeUnmount(() => {
     <!-- 更多菜单 -->
     <PopMenu
       v-if="moreMenuRect"
-      :title="state.activeChat ? '当前对话' : '个人空间'"
+      :title="state.activeChat ? '当前对话' : state.project?.name || '个人空间'"
       :anchor-rect="moreMenuRect"
       @close="moreMenuRect = null"
     >
+      <button v-if="!state.project && !state.activeChat && selectedAgent" class="item" @click="toggleTemplate"><Icon name="file" />{{ state.templateVersion?'取消导入模板':'使用助手模板' }}</button>
       <template v-if="state.activeChat">
         <button
           class="item"

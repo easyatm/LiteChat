@@ -1,3 +1,4 @@
+import { changes } from './services/workspace.js';
 import { WebSocketServer } from 'ws';
 import { config } from './config.js';
 import { getDb, writeAuditLog } from './db.js';
@@ -158,6 +159,11 @@ export function attachWebSocketServer(httpServer) {
       alive: true,
     };
     clients.add(client);
+    const onChange = payload => {
+      if (client.space === payload.space) sendJson(ws, 'workspace.changed', payload);
+    };
+    changes.on('change', onChange);
+    ws.once('close', () => changes.off('change', onChange));
     logger.info('WS', '连接已建立', {
       ip: accessInfo.clientIp,
       lan: auth.trustedLan ? 'yes' : 'no',
@@ -200,8 +206,14 @@ export function attachWebSocketServer(httpServer) {
       const emitToAll = (evt, payload) => broadcastWebEvent(evt, payload);
 
       try {
-        if (event === 'chat.send') {
+        if (event === 'workspace.watch') {
+          client.space = String(data.space || '');
+        } else if (event === 'chat.send') {
           await handleWebChatSend({
+            projectId: data.projectId || '',
+            references: data.references || [],
+            directory: data.directory || '',
+            templateVersion: data.templateVersion || '',
             conversationId: data.conversationId || '',
             agentId: data.agentId || '',
             providerId: data.providerId || '',

@@ -185,6 +185,17 @@ router.post('/logout', requireSameOriginAndCsrf, (req, res) => {
 });
 
 /**
+ * 读取当前访问密码（受网页认证保护且禁止缓存，供配置页回显；旧版仅存哈希时返回空串）
+ */
+router.get('/password', requireWebAuth, (_req, res) => {
+  res.set('Cache-Control', 'no-store, private');
+  const configured = Boolean(getSetting('access_password_hash', ''));
+  const enc = getSetting('access_password_enc', '');
+  const password = configured && enc ? decryptSecret(enc) : '';
+  res.json({ configured, password });
+});
+
+/**
  * 首次设置或修改访问密码
  * 未设置密码时只允许受信任内网直连完成初始化
  */
@@ -213,6 +224,7 @@ router.put('/password', requireWebAuth, requireSameOriginAndCsrf, async (req, re
 
   const hashed = await hashPassword(newPassword);
   setSetting('access_password_hash', hashed);
+  setSetting('access_password_enc', encryptSecret(newPassword));
 
   // 改密后撤销所有现有外部登录会话和关联 WS 连接
   getDb().prepare('UPDATE auth_sessions SET revoked_at = ? WHERE revoked_at IS NULL').run(Date.now());

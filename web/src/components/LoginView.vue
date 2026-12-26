@@ -70,12 +70,23 @@ onBeforeUnmount(() => {
         尚未设置访问密码，外部登录不可用。请在受信任的内网中打开「设置 → 访问安全」完成首次设置。
       </div>
 
-      <form v-else class="stack" @submit.prevent="submitLogin">
+      <form v-else class="stack" autocomplete="on" @submit.prevent="submitLogin">
+        <input
+          type="text"
+          name="username"
+          value="LiteChat"
+          autocomplete="username"
+          tabindex="-1"
+          aria-hidden="true"
+          class="sr-only"
+          readonly
+        />
         <div class="field">
           <label for="login-pass">访问密码</label>
           <input
             id="login-pass"
             v-model="password"
+            name="password"
             class="input"
             type="password"
             autocomplete="current-password"

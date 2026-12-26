@@ -12,6 +12,7 @@ import {
   openLibrary,
   showToast,
   startNewChat,
+  switchProject,
   state,
 } from '../lib/store.js';
 
@@ -19,6 +20,17 @@ const emit = defineEmits(['rename-chat']);
 
 const chatMenuState = ref(null); // { chat, rect }
 const accountMenuRect = ref(null);
+const views = [
+  { id: 'projects', name: '项目', icon: 'nodes' },
+  { id: 'web', name: '聊天', icon: 'chat' },
+  { id: 'siri', name: 'Siri', icon: 'wave' },
+];
+const projectView = computed(() => state.sourceFilter === 'projects');
+const createLabel = computed(() => projectView.value ? '新建项目' : '新建聊天');
+function createItem() {
+  if (projectView.value) state.projectDialog = {};
+  else startNewChat();
+}
 
 const groupedChats = computed(() => {
   const visible = state.chats.filter((c) => c.source === state.sourceFilter);
@@ -115,33 +127,31 @@ async function handleLogout() {
       </button>
     </div>
 
-    <button class="primary new" @click="startNewChat">
-      <Icon name="plus" :size="20" />
-      新建对话
-    </button>
-
     <button class="libraryLink" @click="openLibrary()">
       <Icon name="folder" :size="20" />
       资料空间
     </button>
 
-    <nav class="tabs" id="tabs" aria-label="会话来源">
-      <button
-        :aria-pressed="state.sourceFilter === 'web'"
-        @click="state.sourceFilter = 'web'"
-      >
-        网页
+    <div class="history-controls">
+      <nav class="tabs" id="tabs" aria-label="侧栏视图">
+        <button v-for="view in views" :key="view.id" :aria-label="view.name" :aria-pressed="state.sourceFilter === view.id" @click="state.sourceFilter = view.id">
+          <Icon :name="view.icon" :size="20" />
+        </button>
+      </nav>
+      <button v-if="state.sourceFilter !== 'siri'" class="history-create" :aria-label="createLabel" @click="createItem">
+        <Icon name="plus" :size="20" />
       </button>
-      <button
-        :aria-pressed="state.sourceFilter === 'siri'"
-        @click="state.sourceFilter = 'siri'"
-      >
-        Siri
-      </button>
-    </nav>
+    </div>
 
     <div id="history">
-      <template v-if="groupedChats.length > 0">
+      <template v-if="projectView">
+        <div v-for="project in state.projects" :key="project.id" class="hist">
+          <button class="open" @click="switchProject(project).catch(err => showToast(err.message))"><Icon name="folder" :size="17" /><span class="ell">{{ project.name }}</span></button>
+          <button class="ico" title="项目设置" :aria-label="`管理 ${project.name}`" @click="state.projectDialog = project"><Icon name="more" /></button>
+        </div>
+        <div v-if="!state.projects.length" class="empty">暂无项目</div>
+      </template>
+      <template v-else-if="groupedChats.length > 0">
         <template v-for="group in groupedChats" :key="group.label">
           <div class="day">{{ group.label }}</div>
           <div
@@ -152,7 +162,7 @@ async function handleLogout() {
           >
             <button
               class="open"
-              :title="`${chat.source === 'siri' ? 'Siri' : '网页'} · ${chat.title}`"
+              :title="`${chat.source === 'siri' ? 'Siri' : '聊天'} · ${chat.title}`"
               @click="openConversation(chat.id)"
             >
               <Icon :name="chat.source === 'siri' ? 'wave' : 'chat'" :size="17" />

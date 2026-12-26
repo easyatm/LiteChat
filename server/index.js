@@ -14,7 +14,9 @@ import { attachAccessContext } from './routes/middleware.js';
 import settingsRoutes from './routes/settings.js';
 import shortcutRoutes from './routes/shortcut.js';
 import { expirePendingToolCalls } from './services/chat.js';
-import { cleanupExpiredDrafts } from './services/files.js';
+import { cleanupExpiredDrafts, migrateAttachments } from './services/files.js';
+import { migrateWorkspaceLayout } from './services/workspace.js';
+import workspaceRoutes from './routes/workspaces.js';
 import { mcpManager } from './services/mcp.js';
 import { attachWebSocketServer, broadcastWebEvent } from './ws.js';
 
@@ -23,6 +25,8 @@ import { attachWebSocketServer, broadcastWebEvent } from './ws.js';
  */
 export function createLiteChatServer({ dbPath = null } = {}) {
   initDb(dbPath);
+  migrateAttachments();
+  migrateWorkspaceLayout();
 
   const app = express();
   // 禁用 Express 内置 trust proxy，避免误信 X-Forwarded-For 进行免登录判定
@@ -30,6 +34,7 @@ export function createLiteChatServer({ dbPath = null } = {}) {
   app.disable('x-powered-by');
 
   app.use(cookieParser());
+  app.use(['/api/files/:id/content', '/api/workspaces', '/api/settings/agents/:id/template'], express.json({ limit: '15mb' }));
   app.use(express.json({ limit: config.maxJsonBytes }));
   app.use(attachAccessContext);
 
@@ -83,6 +88,7 @@ export function createLiteChatServer({ dbPath = null } = {}) {
   app.use('/api/chats', chatsRoutes);
   app.use('/api/files', filesRoutes);
   app.use('/api/shortcut', shortcutRoutes);
+  app.use('/api', workspaceRoutes);
 
   // 未知 API 兜底（绝不回退 HTML）
   app.use('/api', (req, res) => {

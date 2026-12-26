@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { closeDb, initDb } from '../server/db.js';
+import test from 'node:test';
+import { config } from '../server/config.js';
+import { createLiteChatServer } from '../server/index.js';
+import { createConversation, handleWebChatSend, handleWebToolConfirm } from '../server/services/chat.js';
+import { archiveDraftsToConversation, migrateAttachments, saveDraftUpload } from '../server/services/files.js';
+import { atPath, byId, disk, findSpaceDirs, formatWorkspacePrefix, history, historyDir, migrateWorkspaceLayout, mutate, nodes, one, run, snapshot, spaceDirName } from '../server/services/workspace.js';
+import { editText, executeWorkspaceTool, workspaceTools } from '../server/services/workspaceTools.js';
+import { projectPath } from '../web/src/lib/preview.js';
+
+test('HTML 预览保留外部链接并区分项目相对路径和根路径', () => {
+  for (const url of ['https://cdn.example/lib.js', 'http://example.org/image.png', '//example.org/style.css', 'data:image/png;base64,AA==', 'blob:local', '#logo']) {
+    assert.equal(projectPath('pages/index.html', url), null);
+  }
+  assert.equal(projectPath('pages/index.html', '../styles/base.css?v=2'), 'styles/base.css');
+  assert.equal(projectPath('styles/base.css', './theme.css'), 'styles/theme.css');
+  assert.equal(projectPath('pages/index.html', '/assets/a%20b.png#icon'), 'assets/a b.png');
+  assert.throws(() => projectPath('index.html', '../other/file.js'), /越界/);
+});
+
+test('旧库首次升级备份数据库和分区文件，重复启动不重复导入', () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'litechat-upgrade-'));
+  const original = config.workspacesDir;
+  config.workspacesDir = path.join(temp, 'workspaces');
+  try {
+    const filename = path.join(temp, 'old.sqlite');
+    const database = initDb(filename);
+    database.exec(`ALTER TABLE workspace_files DROP COLUMN node_id;
+      ALTER TABLE workspace_files DROP COLUMN file_version;
+      INSERT INTO conversations(id,source,title,agent_name_snapshot,provider_id,model_id,created_at,updated_at) VALUES('cv_old','web','old','agent','p','m',1,1);
+      INSERT INTO workspace_files(id,conversation_id,origin,original_name,storage_key,mime_type,ext,size_bytes,created_at)
+        VALUES('fil_old','cv_old','upload','demo.txt','uploads/fil_old.txt','text/plain','.txt',3,1)`);
+    closeDb();
+    fs.mkdirSync(path.join(config.workspacesDir,'cv_old','uploads'),{recursive:true});
+    fs.writeFileSync(path.join(config.workspacesDir,'cv_old','uploads','fil_old.txt'),'old');
+    for (let index = 0; index < 2; index++) {
+      initDb(filename);
+      migrateAttachments();
+      assert.equal(history(byId('fil_old')).length,1);
+      closeDb();
+    }
+    const backups = fs.readdirSync(temp).filter(name => name.startsWith('before-workspace-'));
+    assert.equal(backups.length,1);
+    const backup = path.join(temp, backups[0]);
+    assert.equal(fs.readFileSync(path.join(backup,'workspaces','cv_old','uploads','fil_old.txt'),'utf8'),'old');
+    const prior = new DatabaseSync(path.join(backup,'database.sqlite'),{ readOnly:true });
+    assert.equal(prior.prepare('SELECT id FROM workspace_files').get().id,'fil_old');
+    prior.close();
+  } finally {
+    closeDb();
+    config.workspacesDir = original;
+    fs.rmSync(temp,{recursive:true,force:true});
+  }
+});
+
+test('精确编辑保留空行和 CRLF，拒绝歧义、越界及重叠', () => {
+  const text = 'first\r\n\r\n  cat\r\n  cat\r\n';
+  const change = { oldText: '  cat', newText: '  dog' };
+  const scoped = { ...change, startLine: 4, endLine: 4 };
+  assert.throws(() => editText(text, [change]), /唯一/);
+  assert.throws(() => editText(text, [scoped, scoped]), /重叠/);
+  assert.throws(() => editText(text, [{ ...scoped, endLine: 7 }]), /行范围/);
+  assert.equal(editText(text, [scoped, { oldText: 'first\n', newText: 'second\n' }]), 'second\r\n\r\n  cat\r\n  dog\r\n');
+});
+
+test('共享项目：模板、工具授权与确认、版本竞争、旧附件迁移和删除边界', { timeout: 15000 }, async context => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'litechat-project-'));
+  const original = { workspacesDir: config.workspacesDir, draftsDir: config.draftsDir, masterKeyPath: config.masterKeyPath };
+  config.workspacesDir = path.join(temp, 'files');
+  config.draftsDir = path.join(temp, 'drafts');
+  config.masterKeyPath = path.join(temp, 'master');
+  const server = createLiteChatServer({ dbPath: ':memory:' });
+  const calls = [];
+  const upstream = http.createServer(async (req, res) => {
+    const parts = [];
+    for await (const chunk of req) parts.push(chunk);
+    const body = JSON.parse(Buffer.concat(parts));
+    calls.push(body);
+    const outputs = body.input.filter(item => item.type === 'function_call_output');
+    const name = outputs.length ? 'workspace_edit' : 'workspace_read';
+    const args = { path: 'src/app.js' };
+    if (outputs.length) {
+      args.expectedVersion = JSON.parse(outputs[0].output).version;
+      args.edits = [{ oldText: 'hello', newText: 'world' }];
+    }
+    const item = outputs.length >= 2 ? { type:'message', role:'assistant', content:[{ type:'output_text', text:'done' }] }
+      : { type:'function_call', name, call_id:`call_${calls.length}`, arguments:JSON.stringify(args) };
+    res.writeHead(200, { 'Content-Type':'application/json' });
+    res.end(JSON.stringify({ id:`resp_${calls.length}`, status:'completed', output:[item] }));
+  });
+  context.after(async () => {
+    await server.shutdown();
+    upstream.closeAllConnections();
+    upstream.close();
+    Object.assign(config, original);
+    fs.rmSync(temp, { recursive:true, force:true });
+  });
+  await Promise.all([server.httpServer, upstream].map(listener => new Promise(resolve => listener.listen(0, '127.0.0.1', resolve))));
+  const base = `http://127.0.0.1:${server.httpServer.address().port}`;
+  async function request(route, method = 'GET', body, status = 200) {
+    const response = await fetch(`${base}/api/${route}`, { method, headers: { 'X-LiteChat-Request':'1', 'Content-Type':'application/json', Origin:base }, body:JSON.stringify(body) });
+    const result = await response.json();
+    assert.equal(response.status, status, JSON.stringify(result));
+    return result;
+  }
+  run(`INSERT INTO providers(id,name,base_url,created_at,updated_at) VALUES('p','test',?,1,1)`, `http://127.0.0.1:${upstream.address().port}`);
+  run(`INSERT INTO models(id,provider_id,model_id,display_name,supports_tools,created_at) VALUES('m','p','demo','demo',1,1)`);
+  run(`INSERT INTO agents(id,name,prompt,provider_id,model_id,web_policy,workspace_permission,created_at,updated_at) VALUES('a','助手','test','p','demo','auto','write',1,1)`);
+  const agent = one('SELECT * FROM agents');
+  const entries = [{ path:'src', kind:'dir' }, { path:'src/app.js', kind:'file', content:'hello\r\n\r\n' }];
+  const template = await request('settings/agents/a/template','PUT',{ version:null, entries });
+  const project = await request('projects','POST',{ name:'demo',agent:'a',version:template.version });
+  const space = project.id;
+  const chat = () => createConversation({ source:'web', agent, providerId:'p',modelId:'demo',title:'任务',projectId:space });
+  const first = chat();
+  const second = chat();
+  assert.equal((await request(`chats?project_id=${space}`)).chats.length,2);
+  assert.equal((await request('chats')).chats.length,0);
+  const file = atPath(space,'src/app.js');
+  const read = JSON.parse(executeWorkspaceTool(second,'workspace_read',{ path:file.path }).text);
+  assert.deepEqual(read.lines.map(row => row.text),['hello','','']);
+  assert.equal(read.lines[0].line,1);
+  assert.equal(read.eol,'CRLF');
+  assert.equal(executeWorkspaceTool(second,'workspace_read',{ path:'../file' }).isError,true);
+  assert.equal(workspaceTools(first.id).length,9);
+  await handleWebChatSend({ conversationId:first.id,text:'edit',emit:()=>{} });
+  assert.equal(calls[0].tools.length,9);
+  const pending = one(`SELECT * FROM tool_calls WHERE state='pending'`);
+  assert.equal(pending?.tool_name,'workspace_edit');
+  assert.equal((await request(`workspaces/${space}/preview/${pending.id}`)).modified,'world\r\n\r\n');
+  const save = { content:'本地修改', expectedVersion:file.version };
+  const next = await request(`files/${file.id}/content`,'PUT',save);
+  await request(`files/${file.id}/content`,'PUT',save,409);
+  await handleWebToolConfirm({ conversationId:first.id, toolCallId:pending.id, approve:true, emit:()=>{} });
+  assert.equal(JSON.parse(one('SELECT result_text FROM tool_calls WHERE id=?',pending.id).result_text).code,'version_conflict');
+  assert.equal(fs.readFileSync(snapshot(next).filePath,'utf8'),save.content);
+  const restored = await request(`files/${file.id}/revert`,'POST',{ expectedVersion:next.version,sourceVersion:file.version });
+  assert.notEqual(restored.version,file.version);
+  assert.equal(history(file).length,3);
+  await handleWebChatSend({ conversationId:second.id,text:'edit',emit:()=>{} });
+  const approved = one(`SELECT * FROM tool_calls WHERE state='pending'`);
+  await handleWebToolConfirm({ conversationId:second.id, toolCallId:approved.id, approve:true, emit:()=>{} });
+  assert.equal(fs.readFileSync(snapshot(byId(file.id)).filePath,'utf8'),'world\r\n\r\n');
+  await assert.rejects(handleWebToolConfirm({ conversationId:second.id, toolCallId:approved.id, approve:true }),/已处理/);
+  await request(`projects/${space}`,'PATCH',{ permission:'read' });
+  assert.equal(workspaceTools(first.id).length,4);
+  assert.equal(executeWorkspaceTool(first,'workspace_mkdir',{ path:'bad' }).isError,true);
+  const other = createConversation({ source:'web',agent,providerId:'p',modelId:'demo',title:'独立' });
+  assert.equal(findSpaceDirs(other.id).length, 0);
+  assert.throws(()=>archiveDraftsToConversation({ conversationId:other.id, draftIds:[], references:[file] }),/引用/);
+  const draft = saveDraftUpload(Buffer.from('a'),'index.html').draft;
+  const [attachment] = archiveDraftsToConversation({ conversationId:first.id, messageId:'m', draftIds:[draft.id] });
+  const old = byId(attachment.id);
+  run('DELETE FROM workspace_nodes WHERE id=?',old.id);
+  run('UPDATE workspace_files SET node_id=NULL,file_version=NULL WHERE node_id=?',old.id);
+  migrateAttachments(); migrateAttachments();
+  assert.equal(history(atPath(space,'index.html')).length,1);
+  // 校验项目目录使用创建时间前缀且只包含真实文件结构（无 blob_* 文件）
+  const projDir = disk(space);
+  assert.equal(path.basename(projDir), `${formatWorkspacePrefix(project.created_at)}${space}`);
+  assert.equal(fs.existsSync(path.join(projDir, 'src', 'app.js')), true);
+  assert.equal(fs.existsSync(path.join(projDir, 'index.html')), true);
+  assert.equal(fs.readdirSync(projDir).some(name => name.startsWith('blob_')), false);
+  // 校验层级排序：同级目录与深层子级排在同级文件 test.md 之前
+  mutate(space, { action:'create', path:'test.md', content:'root' });
+  mutate(space, { action:'mkdir', path:'test' });
+  mutate(space, { action:'mkdir', path:'test/test2' });
+  assert.throws(() => mutate(space, { action:'mkdir', path:'test/test2/a/b' }));
+  mutate(space, { action:'mkdir', path:'test/test2/level3' });
+  mutate(space, { action:'create', path:'test/test2/level3/deep.txt', content:'ok' });
+  const orderedPaths = nodes(space).filter(n => !n.deleted).map(n => n.path);
+  assert.ok(orderedPaths.indexOf('test') < orderedPaths.indexOf('test/test2'));
+  assert.ok(orderedPaths.indexOf('test/test2') < orderedPaths.indexOf('test/test2/level3/deep.txt'));
+  assert.ok(orderedPaths.indexOf('test/test2/level3/deep.txt') < orderedPaths.indexOf('test.md'));
+  await request(`chats/${first.id}`,'DELETE');
+  await request(`chats/${second.id}`,'DELETE');
+  assert.equal(history(file).length,4);
+  assert.ok(atPath(space,'index.html'));
+  const standalone = mutate(other.id,{ action:'create',path:'keep.txt',content:'keep' });
+  const otherDir = disk(other.id);
+  assert.equal(path.basename(otherDir), `${formatWorkspacePrefix(other.created_at)}${other.id}`);
+  assert.equal(fs.existsSync(path.join(otherDir, 'keep.txt')), true);
+  assert.equal(fs.readFileSync(snapshot(standalone).filePath,'utf8'),'keep');
+  await request(`projects/${space}`,'DELETE');
+  assert.equal(byId(file.id),undefined);
+  assert.equal(fs.existsSync(path.join(historyDir(), space)), false);
+  assert.equal(fs.readFileSync(snapshot(standalone).filePath,'utf8'),'keep');
+});
+
+test('迁移旧版 blob_* 文件、无前缀目录与无文件空聊天目录', () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'litechat-migrate-layout-'));
+  const original = config.workspacesDir;
+  config.workspacesDir = path.join(temp, 'workspaces');
+  try {
+    initDb(path.join(temp, 'migrate.sqlite'));
+    const projectCreated = new Date(2026, 11, 26, 16, 59, 59).getTime();
+    const chatCreated = new Date(2026, 11, 25, 9, 8, 7).getTime();
+    run(`INSERT INTO projects(id,name,permission,created_at) VALUES('pr_legacy','demo','write',?)`, projectCreated);
+    run(`INSERT INTO conversations(id,source,title,agent_name_snapshot,provider_id,model_id,workspace_ready,created_at,updated_at)
+      VALUES('cv_empty','web','empty','a','p','m',1,?,?)`, chatCreated, chatCreated);
+    run(`INSERT INTO workspace_nodes(id,space,path,kind,version,deleted) VALUES('n1','pr_legacy','test.md','file','r1',0)`);
+    run(`INSERT INTO workspace_versions(id,node,path,storage_key,size,mime,action,actor,created)
+      VALUES('r1','n1','test.md','blob_legacy123',5,'text/markdown','create','用户',?)`, projectCreated);
+    run(`INSERT INTO workspace_nodes(id,space,path,kind,version,deleted) VALUES('n2','pr_legacy','test','dir','r2',0)`);
+    run(`INSERT INTO workspace_versions(id,node,path,storage_key,size,mime,action,actor,created)
+      VALUES('r2','n2','test',NULL,0,'','mkdir','用户',?)`, projectCreated);
+    fs.mkdirSync(path.join(config.workspacesDir, 'pr_legacy'), { recursive: true });
+    fs.writeFileSync(path.join(config.workspacesDir, 'pr_legacy', 'blob_legacy123'), 'hello');
+    fs.mkdirSync(path.join(config.workspacesDir, 'cv_empty', 'uploads'), { recursive: true });
+
+    migrateWorkspaceLayout();
+    migrateWorkspaceLayout();
+
+    const expectedDir = path.join(config.workspacesDir, '2026-12-26.165959-pr_legacy');
+    assert.equal(spaceDirName('pr_legacy'), '2026-12-26.165959-pr_legacy');
+    assert.equal(fs.existsSync(path.join(expectedDir, 'test.md')), true);
+    assert.equal(fs.readFileSync(path.join(expectedDir, 'test.md'), 'utf8'), 'hello');
+    assert.equal(fs.existsSync(path.join(expectedDir, 'test')), true);
+    assert.equal(fs.existsSync(path.join(expectedDir, 'blob_legacy123')), false);
+    assert.equal(fs.existsSync(path.join(config.workspacesDir, 'pr_legacy')), false);
+    assert.equal(fs.existsSync(path.join(config.workspacesDir, 'cv_empty')), false);
+  } finally {
+    closeDb();
+    config.workspacesDir = original;
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});

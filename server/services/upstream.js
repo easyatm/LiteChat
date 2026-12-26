@@ -204,6 +204,7 @@ export async function callResponsesApi({
   if (instructions) body.instructions = instructions;
   if (Array.isArray(tools) && tools.length > 0) {
     body.tools = tools;
+    if (tools.some(tool => tool.name?.startsWith('workspace_'))) body.parallel_tool_calls = false;
   }
   const cleanEffort = normalizeReasoningEffort(reasoningEffort);
   if (cleanEffort) {

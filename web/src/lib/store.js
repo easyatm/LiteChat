@@ -23,10 +23,19 @@ export const state = reactive({
   // 布局状态
   sidebarCollapsed: false,
   drawerOpen: false,
-  sourceFilter: 'web', // 'web' | 'siri'
+  sourceFilter: 'web', // 'projects' | 'web' | 'siri'
 
   // 全页资料空间状态
   libraryOpen: false,
+  projects: [],
+  project: null,
+  projectDialog: null,
+  fileRequest: null,
+  spaceEvent: null,
+  watchedSpace: '',
+  dirtyPaths: [],
+  templateVersion: '',
+  directory: '',
   libraryScopeConvId: '', // '' 表示全局，非空表示仅此对话
   libraryTargetFileId: '',
   libraryReading: false,
@@ -147,6 +156,13 @@ export function getAgentAuthorizedTools(agent) {
   if (!agent) return [];
   const allowSet = new Set(agent.allowedToolIds || []);
   const out = [];
+  const levels = ['off','read','write'];
+  const level = Math.min(levels.indexOf(agent.workspacePermission), levels.indexOf(state.project?.permission || 'write'));
+  if (!isActiveReadOnly.value && level > 0) {
+    const names = ['list','search','read','history'];
+    if (level === 2) names.push('mkdir','write','edit','move','delete');
+    for (const name of names) out.push({ id:`workspace_${name}`, toolName:`workspace_${name}`, serviceName:'资料空间' });
+  }
   for (const s of state.services) {
     if (!s.enabled) continue;
     for (const t of s.tools || []) {
@@ -166,17 +182,22 @@ export function closeConfirm() {
   state.confirmDialog = null;
 }
 
+function draftKey(id) { return id || state.project?.id || 'start'; }
+
 function saveCurrentDraft() {
-  const key = state.activeChatId || 'start';
+  const key = draftKey(state.activeChatId);
   state.draftsMap[key] = {
     text: state.draftText,
     attachments: [...state.draftAttachments],
+    directory: state.directory,
   };
 }
 
 function restoreDraft(convId) {
-  const key = convId || 'start';
+  const key = draftKey(convId);
   const saved = state.draftsMap[key];
+  state.directory = saved?.directory || '';
+  state.templateVersion = '';
   state.draftText = saved?.text || '';
   state.draftAttachments = saved?.attachments ? [...saved.attachments] : [];
 }
@@ -202,6 +223,10 @@ function syncNewChatSelection() {
 }
 
 function handleWsEvent(event, data) {
+  if (event === 'workspace.changed') {
+    if (state.watchedSpace === data.space) state.spaceEvent = data;
+    return;
+  }
   if (event === 'ws.unauthorized') {
     state.authenticated = false;
     state.wsConnected = false;
@@ -209,6 +234,7 @@ function handleWsEvent(event, data) {
   }
   if (event === 'ws.ready') {
     state.wsConnected = true;
+    if (state.watchedSpace) watchSpace(state.watchedSpace);
     if (state.activeChatId) {
       socket?.send('chat.resume', { conversationId: state.activeChatId });
     }
@@ -224,7 +250,7 @@ function handleWsEvent(event, data) {
   }
   if (event === 'chat.started') {
     const conv = data.conversation;
-    if (!conv) return;
+    if (!conv || (conv.projectId || '') !== (state.project?.id || '')) return;
     state.busyMap[conv.id] = true;
     // 更新或插入会话列表
     const idx = state.chats.findIndex((c) => c.id === conv.id);
@@ -242,7 +268,7 @@ function handleWsEvent(event, data) {
       state.activeChat = conv;
       state.sourceFilter = 'web';
       state.messages = [];
-      delete state.draftsMap.start;
+      delete state.draftsMap[draftKey('')];
     }
 
     if (state.activeChatId === conv.id) {
@@ -380,11 +406,43 @@ export async function bootstrapApp() {
   }
 }
 
+let previousChat = '';
+let previousFilter = 'web';
+export function watchSpace(space) {
+  state.watchedSpace = space;
+  if (state.wsConnected) socket?.send('workspace.watch', { space });
+}
+
+export async function switchProject(project, chatId = '') {
+  const result = await apiRequest(project ? `/api/chats?project_id=${project.id}` : '/api/chats');
+  saveCurrentDraft();
+  if (!state.project) {
+    previousChat = state.activeChatId;
+    previousFilter = state.sourceFilter;
+  }
+  if (state.project) sessionStorage.setItem(`chat:${state.project.id}`, state.activeChatId);
+  state.project = project;
+  state.libraryOpen = state.searchOpen = state.drawerOpen = false;
+  state.fileRequest = null;
+  state.chats = result.chats;
+  state.activeChatId = '';
+  state.activeChat = null;
+  state.messages = [];
+  restoreDraft('');
+  syncNewChatSelection();
+  history.replaceState(null, '', project ? `#project/${project.id}` : location.pathname);
+  const target = chatId || (project ? sessionStorage.getItem(`chat:${project.id}`) : previousChat);
+  if (state.chats.some(chat => chat.id === target)) await openConversation(target);
+  if (!project) state.sourceFilter = previousFilter;
+}
+
 export async function loadWorkspaceData() {
-  const [settingsRes, chatsRes] = await Promise.all([
+  const [settingsRes, chatsRes, projectRes] = await Promise.all([
     apiRequest('/api/settings/bootstrap'),
     apiRequest('/api/chats'),
+    apiRequest('/api/projects'),
   ]);
+  state.projects = projectRes.projects;
   state.providers = settingsRes.providers || [];
   state.agents = settingsRes.agents || [];
   state.services = settingsRes.services || [];
@@ -398,6 +456,8 @@ export async function loadWorkspaceData() {
   state.tokenConfigured = Boolean(settingsRes.security?.tokenConfigured);
   state.tokenCreatedAt = settingsRes.security?.tokenCreatedAt || null;
   state.chats = chatsRes.chats || [];
+  const linked = state.projects.find(project => location.hash === `#project/${project.id}`);
+  if (linked) await switchProject(linked);
 
   // 如果当前打开的会话关联助手被删除，同步更新状态
   if (state.activeChatId) {
@@ -419,7 +479,7 @@ export async function refreshSettings() {
   state.passwordInitialized = Boolean(settingsRes.security?.passwordInitialized);
   state.tokenConfigured = Boolean(settingsRes.security?.tokenConfigured);
   state.tokenCreatedAt = settingsRes.security?.tokenCreatedAt || null;
-  const chatsRes = await apiRequest('/api/chats');
+  const chatsRes = await apiRequest(state.project ? `/api/chats?project_id=${state.project.id}` : '/api/chats');
   state.chats = chatsRes.chats || [];
   if (state.activeChatId) {
     const refreshed = await apiRequest(`/api/chats/${state.activeChatId}`).catch(() => null);
@@ -451,6 +511,11 @@ export async function openConversation(conversationId) {
   state.drawerOpen = false;
   try {
     const res = await apiRequest(`/api/chats/${conversationId}`);
+    if ((res.conversation.projectId || '') !== (state.project?.id || '')) {
+      const target = state.projects.find(project => project.id === res.conversation.projectId);
+      if (target && !state.project) return switchProject(target, conversationId);
+      return;
+    }
     state.activeChatId = res.conversation.id;
     state.activeChat = res.conversation;
     state.messages = res.messages || [];
@@ -482,8 +547,9 @@ export function sendWsMessage(text) {
     return false;
   }
   const cleanText = String(text || '').trim();
-  const draftIds = state.draftAttachments.map((a) => a.id);
-  if (!cleanText && draftIds.length === 0) {
+  const draftIds = state.draftAttachments.filter(file => !file.version).map(file => file.id);
+  const references = state.draftAttachments.filter(file => file.version).map(({ id, version }) => ({ id, version }));
+  if (!cleanText && !state.draftAttachments.length) {
     showToast('请输入消息或添加附件');
     return false;
   }
@@ -492,6 +558,10 @@ export function sendWsMessage(text) {
     return false;
   }
   const ok = socket?.send('chat.send', {
+    projectId: state.project?.id,
+    references,
+    directory: state.directory,
+    templateVersion: state.templateVersion,
     conversationId: state.activeChatId || '',
     agentId: agent.id,
     providerId: model.providerId,
@@ -506,7 +576,7 @@ export function sendWsMessage(text) {
   }
   state.draftText = '';
   state.draftAttachments = [];
-  delete state.draftsMap[state.activeChatId || 'start'];
+  delete state.draftsMap[draftKey(state.activeChatId)];
   return true;
 }
 
@@ -523,6 +593,11 @@ export function regenerateLastReply() {
 
 export function confirmToolCall(toolCallId, approve) {
   if (!state.activeChatId) return;
+  const tool = activePendingToolCall.value;
+  if (approve && tool?.toolName?.startsWith('workspace_') && state.dirtyPaths.some(name => name === tool.args?.path || name.startsWith(tool.args?.path + '/'))) {
+    showToast('请先保存或放弃该文件的本地修改，再重新核对确认');
+    return;
+  }
   if (!state.online) {
     showToast('离线时不能提交工具确认');
     return;
@@ -535,7 +610,9 @@ export function confirmToolCall(toolCallId, approve) {
   if (!ok) showToast('连接尚未就绪，请稍后重试');
 }
 
-export function openLibrary({ conversationId = '', fileId = '' } = {}) {
+export function openLibrary({ conversationId = '', fileId = '', version, path, proposal } = {}) {
+  state.fileRequest = { fileId, version, path, proposal };
+  if (state.project) return;
   state.libraryScopeConvId = conversationId;
   state.libraryTargetFileId = fileId;
   state.libraryReading = Boolean(fileId);

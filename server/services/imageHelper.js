@@ -122,7 +122,7 @@ export function inspectImageBuffer(buf) {
   return { ok: true, ...info };
 }
 
-const allowedTextExts = new Set(['.txt', '.md', '.csv', '.json']);
+export const allowedTextExts = new Set(['.txt', '.md', '.csv', '.json', '.html', '.css', '.js', '.svg']);
 const textMimeMap = {
   '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
@@ -136,7 +136,7 @@ const textMimeMap = {
 export function inspectTextBuffer(buf, ext) {
   const lowerExt = String(ext || '').toLowerCase();
   if (!allowedTextExts.has(lowerExt)) {
-    return { ok: false, error: '仅支持 TXT、MD、CSV、JSON 文本文件' };
+    return { ok: false, error: '仅支持 TXT、MD、CSV、JSON、HTML、CSS、JS、SVG 文本文件' };
   }
   if (!Buffer.isBuffer(buf)) {
     return { ok: false, error: '无效的文件内容' };

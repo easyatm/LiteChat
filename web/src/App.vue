@@ -1,12 +1,13 @@
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ChatView from './components/ChatView.vue';
-import FileWorkspace from './components/FileWorkspace.vue';
+import FileWorkspace from './components/Workbench.vue';
 import Icon from './components/Icon.vue';
 import LoginView from './components/LoginView.vue';
 import SearchModal from './components/SearchModal.vue';
 import SettingsModal from './components/SettingsModal.vue';
 import Sidebar from './components/Sidebar.vue';
+import ProjectDialog from './components/ProjectDialog.vue';
 import { apiRequest } from './lib/api.js';
 import { formatFileSize } from './lib/format.js';
 import { brandLogoSvg } from './lib/icons.js';
@@ -80,10 +81,10 @@ function handleGlobalKeydown(e) {
   if (!state.authenticated) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
-    if (!state.libraryOpen) {
+    if (!state.libraryOpen && !state.project) {
       state.searchOpen = true;
     } else {
-      document.getElementById('fileSearch')?.select();
+      state.fileRequest = { search: true };
     }
   }
 }
@@ -129,6 +130,7 @@ onBeforeUnmount(() => {
       collapsed: state.sidebarCollapsed,
       drawer: state.drawerOpen,
       browsing: state.libraryOpen,
+      coding: !!state.project,
     }"
   >
     <button
@@ -137,14 +139,17 @@ onBeforeUnmount(() => {
       @click="state.drawerOpen = false"
     ></button>
 
-    <Sidebar @rename-chat="openRenameChat" />
+    <Sidebar v-if="!state.project" @rename-chat="openRenameChat" />
 
-    <ChatView
+    <ChatView v-if="!state.project"
       @rename-chat="openRenameChat"
       @open-agent-editor="handleOpenAgentEditor"
     />
 
-    <FileWorkspace v-if="state.libraryOpen" />
+    <FileWorkspace v-if="state.project || state.libraryOpen" :key="state.project?.id || 'library'">
+      <ChatView v-if="state.project" @rename-chat="openRenameChat" @open-agent-editor="handleOpenAgentEditor" />
+    </FileWorkspace>
+    <ProjectDialog v-if="state.projectDialog" />
 
     <!-- 搜索弹窗 -->
     <SearchModal v-if="state.searchOpen" @close="state.searchOpen = false" />
