@@ -1358,13 +1358,7 @@ dialog[open] {
   padding: 12px 14px;
 }
 .align-pop-menu {
-  width: 168px;
-}
-.align-item {
-  min-height: 38px;
-  padding: 6px 10px;
-  gap: 10px;
-  font-size: 13.5px;
+  width: 224px;
 }
 .width-picker {
   display: grid;
@@ -2388,8 +2382,11 @@ textarea.input {
     font-size: 13px;
     padding: 0 4px;
   }
-  .center {
+  .center,
+  main.align-left .center,
+  main.align-right .center {
     width: calc(100% - 28px);
+    margin-inline: auto;
   }
   .welcome .center {
     display: flex;

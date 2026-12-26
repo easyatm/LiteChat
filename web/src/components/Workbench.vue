@@ -248,6 +248,25 @@ function inspect(original) {
   display('diff');
 }
 
+function switchMobileView(view) {
+  layout.view = view;
+  if (view === 'files') layout.left = true;
+  if (view === 'ai') layout.right = true;
+}
+
+const mobileTabs = computed(() => (
+  project.value
+    ? [
+        { key: 'ai', label: '聊天' },
+        { key: 'files', label: '文件' },
+        { key: 'edit', label: '编辑' },
+      ]
+    : [
+        { key: 'files', label: '文件' },
+        { key: 'edit', label: '编辑' },
+      ]
+));
+
 // ===== 文件树单击预览 / 双击正式打开 =====
 function onRowClick(node) {
   if (node.id === 'draft') return;
@@ -591,6 +610,31 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="ide" :data-view="layout.view" @paste="handlePaste">
+    <!-- 移动端顶部切换栏（桌面端隐藏；项目内默认显示聊天） -->
+    <header class="mobile-ide-bar">
+      <button class="ico" title="返回 LiteChat" aria-label="返回 LiteChat" @click="leave().catch(warn)">
+        <Icon name="back" :size="20" />
+      </button>
+      <div class="mobile-view-tabs" role="tablist" aria-label="项目视图切换">
+        <button
+          v-for="tab in mobileTabs"
+          :key="tab.key"
+          type="button"
+          role="tab"
+          :aria-selected="layout.view === tab.key"
+          :class="{ active: layout.view === tab.key }"
+          @click="switchMobileView(tab.key)"
+        >
+          <span>{{ tab.label }}</span>
+          <i v-if="tab.key === 'edit' && state.dirtyPaths.length" class="mobile-tab-dot" aria-label="有未保存文件"></i>
+        </button>
+      </div>
+      <button v-if="project" class="ico" title="项目设置" aria-label="项目设置" @click="state.projectDialog = project">
+        <Icon name="settings" :size="19" />
+      </button>
+      <span v-else class="mobile-bar-spacer"></span>
+    </header>
+
     <div class="ide-body">
       <!-- 仿 VS Code 左侧纵向图标工具栏（仅保留：返回、文件树） -->
       <nav class="activity-bar" aria-label="工作台工具栏">
@@ -620,7 +664,7 @@ onBeforeUnmount(() => {
         <div class="explorer-head">
           <strong class="ell grow">{{ trash ? '回收站' : (project?.name || current?.name || '资料空间') }}</strong>
           <button v-if="trash" class="ico" title="返回目录" aria-label="返回目录" @click="trash = false; selected = null"><Icon name="back" :size="16" /></button>
-          <button v-if="project" class="ico" title="项目设置" aria-label="项目设置" @click="state.projectDialog = project"><Icon name="settings" :size="16" /></button>
+          <button v-if="project" class="ico wide-only" title="项目设置" aria-label="项目设置" @click="state.projectDialog = project"><Icon name="settings" :size="16" /></button>
         </div>
 
         <div v-if="!project" class="explorer-space-select">
@@ -939,7 +983,10 @@ onBeforeUnmount(() => {
           <div v-else class="ide-empty">
             <Icon name="code" :size="42" />
             <strong>{{ project?.name || current?.name || '资料空间' }}</strong>
-            <button v-if="space && !readonly" class="btn" @click="begin('file')"><Icon name="plus" />新建文件</button>
+            <div class="row wrap">
+              <button v-if="space" class="btn mobile-only-btn" @click="switchMobileView('files')"><Icon name="folderClosed" :size="16" />浏览文件</button>
+              <button v-if="space && !readonly" class="btn" @click="begin('file')"><Icon name="plus" :size="16" />新建文件</button>
+            </div>
           </div>
         </div>
 

@@ -23,7 +23,7 @@ onMounted(async () => {
   try {
     api = (await import('../lib/monaco.js')).default;
     if (disposed) return;
-    const options = { automaticLayout: true, minimap: { enabled: false }, theme: theme(), readOnly: props.readonly,
+    const options = { automaticLayout: true, minimap: { enabled: false }, theme: theme(), readOnly: props.readonly, contextmenu: true,
       scrollBeyondLastLine: false, fontSize: 14, lineHeight: 22, tabSize: 2, wordWrap: 'on', links: false, padding: { top: 10 },
       scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8, useShadows: false, verticalSliderSize: 6, horizontalSliderSize: 6 } };
     model = api.editor.createModel(props.modelValue, props.language);

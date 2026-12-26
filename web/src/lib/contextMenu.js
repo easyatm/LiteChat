@@ -23,7 +23,7 @@ function isEditableTarget(target) {
 }
 
 function isMonacoTarget(target) {
-  return Boolean(target?.closest?.('.monaco-editor'));
+  return Boolean(target?.closest?.('.monaco-editor, .context-view'));
 }
 
 async function copyToClipboard(text) {

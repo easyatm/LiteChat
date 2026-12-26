@@ -70,14 +70,49 @@ function loadInitialAlign() {
   return 'center';
 }
 const chatAlign = ref(loadInitialAlign());
-const currentAlignOption = computed(() => ALIGN_OPTIONS.find((o) => o.id === chatAlign.value) || ALIGN_OPTIONS[1]);
+const alignTrackEl = ref(null);
+const alignIndex = computed(() => Math.max(0, ALIGN_OPTIONS.findIndex((o) => o.id === chatAlign.value)));
+const currentAlignOption = computed(() => ALIGN_OPTIONS[alignIndex.value] || ALIGN_OPTIONS[1]);
 function setChatAlign(id) {
   chatAlign.value = id;
-  alignMenuRect.value = null;
   try {
     localStorage.setItem(CHAT_ALIGN_KEY, id);
   } catch {
     // 忽略存储不可用
+  }
+}
+function setAlignIndex(idx) {
+  const clamped = Math.max(0, Math.min(ALIGN_OPTIONS.length - 1, idx));
+  setChatAlign(ALIGN_OPTIONS[clamped].id);
+}
+function pickAlignByPointer(event) {
+  const track = alignTrackEl.value;
+  if (!track) return;
+  const rect = track.getBoundingClientRect();
+  if (rect.width <= 0) return;
+  const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+  setAlignIndex(Math.round(ratio * (ALIGN_OPTIONS.length - 1)));
+}
+function onAlignTrackDown(event) {
+  const track = event.currentTarget;
+  track.setPointerCapture?.(event.pointerId);
+  pickAlignByPointer(event);
+  track.onpointermove = (moveEvent) => pickAlignByPointer(moveEvent);
+  track.onlostpointercapture = () => { track.onpointermove = null; };
+}
+function onAlignTrackKey(event) {
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+    event.preventDefault();
+    setAlignIndex(alignIndex.value - 1);
+  } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    setAlignIndex(alignIndex.value + 1);
+  } else if (event.key === 'Home') {
+    event.preventDefault();
+    setAlignIndex(0);
+  } else if (event.key === 'End') {
+    event.preventDefault();
+    setAlignIndex(ALIGN_OPTIONS.length - 1);
   }
 }
 function openAlignMenu(event) {
@@ -117,9 +152,9 @@ const computedChatWidthPx = computed(() => {
   const minReadable = Math.min(available, 540);
   return Math.max(minReadable, target);
 });
+const isMobileChatViewport = computed(() => mainWidth.value > 0 && mainWidth.value <= 680);
 const computedChatWidthCss = computed(() => {
-  if (state.project) return '100%';
-  if (mainWidth.value > 0 && mainWidth.value < 680) return '100%';
+  if (state.project || isMobileChatViewport.value) return '100%';
   return `${computedChatWidthPx.value}px`;
 });
 const currentWidthDisplay = computed(() => `${Math.round(currentWidthOption.value.ratio * 100)}%`);
@@ -806,7 +841,7 @@ watch(() => state.selectedAgentId, () => { state.templateVersion = ''; });
 <template>
   <main
     ref="mainEl"
-    :class="[{ welcome: isWelcome }, state.project ? '' : `align-${chatAlign}`]"
+    :class="[{ welcome: isWelcome }, state.project || isMobileChatViewport ? '' : `align-${chatAlign}`]"
     :style="{ '--box': `${dockHeight}px`, '--width': computedChatWidthCss }"
   >
     <header class="top between">
@@ -871,7 +906,7 @@ watch(() => state.selectedAgentId, () => { state.templateVersion = ''; });
           <Icon name="chatWidth" :size="20" />
         </button>
         <button
-          v-if="state.activeChatId"
+          v-if="state.activeChatId && !state.project"
           id="chatFiles"
           class="ico"
           :disabled="!hasChatFiles"
@@ -1239,24 +1274,58 @@ watch(() => state.selectedAgentId, () => { state.templateVersion = ''; });
       </div>
     </div>
 
-    <!-- 聊天区域对齐方式弹窗 -->
+    <!-- 聊天区域对齐方式分段弹窗 -->
     <PopMenu
       v-if="alignMenuRect"
       :anchor-rect="alignMenuRect"
-      menu-class="align-pop-menu"
+      menu-class="width-pop-menu align-pop-menu"
       @close="alignMenuRect = null"
     >
-      <button
-        v-for="opt in ALIGN_OPTIONS"
-        :key="opt.id"
-        type="button"
-        class="item align-item"
-        @click="setChatAlign(opt.id)"
-      >
-        <Icon :name="opt.icon" :size="18" />
-        <span class="grow">{{ opt.label }}</span>
-        <Icon v-if="chatAlign === opt.id" name="check" :size="16" extra-class="check" />
-      </button>
+      <div class="width-picker">
+        <div class="between width-picker-head">
+          <span>聊天区域对齐</span>
+          <span class="width-picker-val">{{ currentAlignOption.label }}</span>
+        </div>
+        <div
+          ref="alignTrackEl"
+          class="width-track"
+          role="slider"
+          tabindex="0"
+          aria-label="聊天区域对齐"
+          :aria-valuemin="0"
+          :aria-valuemax="ALIGN_OPTIONS.length - 1"
+          :aria-valuenow="alignIndex"
+          :aria-valuetext="currentAlignOption.label"
+          @pointerdown="onAlignTrackDown"
+          @keydown="onAlignTrackKey"
+        >
+          <div class="width-rail"></div>
+          <div class="width-stops">
+            <button
+              v-for="(opt, idx) in ALIGN_OPTIONS"
+              :key="opt.id"
+              type="button"
+              class="width-stop"
+              :class="{ 'is-active': idx === alignIndex }"
+              :title="opt.label"
+              :aria-label="opt.label"
+              @click.stop="setAlignIndex(idx)"
+            >
+              <span class="width-dot"></span>
+            </button>
+          </div>
+        </div>
+        <div class="width-labels">
+          <button
+            v-for="(opt, idx) in ALIGN_OPTIONS"
+            :key="opt.id"
+            type="button"
+            class="width-label-btn"
+            :class="{ 'is-active': idx === alignIndex }"
+            @click="setAlignIndex(idx)"
+          >{{ opt.label }}</button>
+        </div>
+      </div>
     </PopMenu>
 
     <!-- 聊天区域宽度分段配置弹窗 -->

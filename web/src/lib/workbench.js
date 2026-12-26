@@ -115,7 +115,16 @@ export function useWorkbench() {
   const frame = ref(null);
   const runtimeError = ref('');
   const clipboard = ref(null); // { mode: 'copy' | 'cut', node }
-  const layout = reactive({ left: true, right: true, view: 'files', explorer: 252, assistant: 380, timelineOpen: true, timelineHeight: 190 });
+  const isMobile = typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches;
+  const layout = reactive({
+    left: true,
+    right: true,
+    view: project.value ? 'ai' : 'files',
+    explorer: 252,
+    assistant: 380,
+    timelineOpen: true,
+    timelineHeight: 190,
+  });
   const url = computed(() => `/api/workspaces/${space.value}/nodes`);
   const prefix = computed(() => selected.value?.kind === 'dir' && !selected.value.deleted ? selected.value.path + '/' : '');
 
@@ -200,14 +209,14 @@ export function useWorkbench() {
     mode.value = next;
   }
 
-  function focus(tab, preferredMode) {
+  function focus(tab, preferredMode, switchView = true) {
     active.value = tab || null;
     if (tab) {
       selected.value = tree.value.find(item => item.id === tab.id) || null;
       const defaultPreview = (project.value ? ['svg', 'csv', 'json'] : ['md', 'svg', 'csv', 'json']).includes(ext(tab));
       const nextMode = preferredMode || (defaultPreview && !image(tab) && !binary(tab) ? 'preview' : 'edit');
       display(nextMode);
-      layout.view = 'edit';
+      if (switchView) layout.view = 'edit';
     } else {
       display('edit');
     }
@@ -274,7 +283,7 @@ export function useWorkbench() {
       }
     }
     if (line) tab.line = line;
-    focus(tab, options.mode);
+    focus(tab, options.mode, options.switchView !== false);
     if (version && version !== tab.version) await compare({ version, path: node.path, mime: node.mime });
     schedulePersist();
   }
@@ -628,15 +637,26 @@ export function useWorkbench() {
           });
           tabs.value.push(tab);
         } else {
-          await open(node, undefined, item?.line, { preview: Boolean(item?.preview) });
+          await open(node, undefined, item?.line, { preview: Boolean(item?.preview), switchView: false });
           const opened = tabs.value.find(t => t.id === node.id);
           if (opened && item?.position) opened.position = item.position;
         }
       }
     }
     const targetTab = tabs.value.find(tab => tab.id === saved.active) || tabs.value.at(-1) || null;
-    if (saved.layout) Object.assign(layout, saved.layout);
-    focus(targetTab, saved.mode);
+    if (saved.layout) {
+      Object.assign(layout, saved.layout);
+      // 移动端进入项目时默认显示聊天，除非用户已明确处于其它有效视图
+      if (project.value && isMobile && !['ai', 'files', 'edit'].includes(layout.view)) {
+        layout.view = 'ai';
+      }
+      if (!project.value && layout.view === 'ai') {
+        layout.view = 'files';
+      }
+    } else if (project.value && isMobile) {
+      layout.view = 'ai';
+    }
+    focus(targetTab, saved.mode, false);
   }
 
   function flushPersist() {
