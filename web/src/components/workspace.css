@@ -434,6 +434,7 @@
 }
 .console-empty { margin:0;padding:12px 10px;text-align:center;color:var(--hint);font-size:12px }
 .ide-preview { overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:24px;line-height:1.7;font-size:15px;flex:1 }
+.ide-preview .md-view { white-space:normal;max-width:960px }
 .ide-preview td { padding:4px 10px;border:1px solid var(--line) }
 .image-stage {
   flex:1;

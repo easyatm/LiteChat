@@ -1,10 +1,43 @@
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const monacoNlsZhPath = path.resolve(rootDir, 'web/src/lib/monaco-nls-zh.js');
+const plantumlDir = path.resolve(rootDir, 'node_modules/@plantuml/core');
+const PLANTUML_STATIC_FILES = ['viz-global.js', 'themes.js'];
+
+// 在开发与构建时将 @plantuml/core 依赖的本地脚本暴露在 /plantuml/ 下，确保完全离线可用
+function plantumlAssetsPlugin() {
+  return {
+    name: 'plantuml-assets',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const cleanUrl = (req.url || '').split('?')[0];
+        const match = cleanUrl.match(/^\/plantuml\/([^/]+)$/);
+        if (!match || !PLANTUML_STATIC_FILES.includes(match[1])) return next();
+        const filePath = path.join(plantumlDir, match[1]);
+        if (!fs.existsSync(filePath)) return next();
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        fs.createReadStream(filePath).pipe(res);
+      });
+    },
+    generateBundle() {
+      for (const fileName of PLANTUML_STATIC_FILES) {
+        const filePath = path.join(plantumlDir, fileName);
+        if (!fs.existsSync(filePath)) continue;
+        this.emitFile({
+          type: 'asset',
+          fileName: `plantuml/${fileName}`,
+          source: fs.readFileSync(filePath),
+        });
+      }
+    },
+  };
+}
 
 // 将 Monaco Editor 的内置 NLS 模块替换为简体中文映射（同时覆盖开发态 esbuild 预构建与发布态 Rollup 打包）
 function monacoNlsZhPlugin() {
@@ -44,7 +77,7 @@ function monacoNlsZhEsbuildPlugin() {
 
 export default defineConfig({
   root: path.resolve(rootDir, 'web'),
-  plugins: [monacoNlsZhPlugin(), vue()],
+  plugins: [monacoNlsZhPlugin(), plantumlAssetsPlugin(), vue()],
   publicDir: path.resolve(rootDir, 'web/public'),
   optimizeDeps: {
     esbuildOptions: {

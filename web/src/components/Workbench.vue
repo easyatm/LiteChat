@@ -5,7 +5,7 @@ import { showConfirm } from '../lib/dialog.js';
 import { getFileIcon } from '../lib/fileIcons.js';
 import { openConversation, showToast, startNewChat, state } from '../lib/store.js';
 import { fileUrl, svgImage } from '../lib/preview.js';
-import { parseMarkdownBlocks, tryParseSimpleCsv } from '../lib/markdown.js';
+import { tryParseSimpleCsv } from '../lib/markdown.js';
 import { copyToClipboard, formatFileSize } from '../lib/format.js';
 import {
   useWorkbench,
@@ -21,6 +21,7 @@ import {
 } from '../lib/workbench.js';
 import Icon from './Icon.vue';
 import CodeEditor from './CodeEditor.vue';
+import MarkdownView from './MarkdownView.vue';
 import PathInput from './PathInput.vue';
 import './workspace.css';
 
@@ -200,7 +201,7 @@ async function searchText(cursor = 0) {
 const rendered = computed(() => {
   const text = active.value?.text || '';
   if (mode.value !== 'preview') return {};
-  if (ext(active.value) === 'md') return { blocks: parseMarkdownBlocks(text) };
+  if (ext(active.value) === 'md') return { markdown: text };
   if (ext(active.value) === 'csv') return { rows: tryParseSimpleCsv(text) };
   if (ext(active.value) === 'svg') return { url: svgImage(text) };
   try { return { text: JSON.stringify(JSON.parse(text), null, 2) }; } catch { return { text }; }
@@ -1087,12 +1088,7 @@ onBeforeUnmount(() => {
               <a class="btn" :href="fileUrl(active) + '&download=1'"><Icon name="download" :size="16" />下载文件</a>
             </div>
             <div v-else-if="mode === 'preview'" class="ide-preview">
-              <template v-if="rendered.blocks">
-                <template v-for="(block, index) in rendered.blocks" :key="index">
-                  <pre v-if="block.code != null">{{ block.code }}</pre>
-                  <div v-else v-html="block.html"></div>
-                </template>
-              </template>
+              <MarkdownView v-if="rendered.markdown != null" :source="rendered.markdown" />
               <table v-else-if="rendered.rows">
                 <tr v-for="(row, index) in rendered.rows" :key="index">
                   <td v-for="(cell, col) in row" :key="col">{{ cell }}</td>

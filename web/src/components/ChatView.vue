@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AgentFace from './AgentFace.vue';
 import Icon from './Icon.vue';
+import MarkdownView from './MarkdownView.vue';
 import PopMenu from './PopMenu.vue';
 import ToolCallCard from './ToolCallCard.vue';
 import { apiRequest } from '../lib/api.js';
@@ -15,7 +16,6 @@ import {
   reasoningEffortOptions,
 } from '../lib/format.js';
 import { splitAssistantReply } from '../lib/toolCalls.js';
-import { parseMarkdownBlocks } from '../lib/markdown.js';
 import {
   activePendingToolCall,
   allModels,
@@ -1101,18 +1101,7 @@ watch(() => state.selectedAgentId, () => { state.templateVersion = ''; });
                 <template v-for="part in splitAssistantReply(msg)" :key="part.key">
                   <ToolCallCard v-if="part.call" :call="part.call" @copy="copyText" />
                   <div v-else class="prose">
-                    <template v-for="(blk, bi) in parseMarkdownBlocks(part.text)" :key="bi">
-                      <span v-if="blk.type === 'text'" v-html="blk.html"></span>
-                      <div v-else class="codeBox">
-                        <div class="between">
-                          <span>{{ blk.lang }}</span>
-                          <button @click.stop="copyText(blk.code)">
-                            <Icon name="copy" :size="16" />复制
-                          </button>
-                        </div>
-                        <pre>{{ blk.code }}</pre>
-                      </div>
-                    </template>
+                    <MarkdownView :source="part.text" :streaming="msg.status === 'running'" />
                   </div>
                 </template>
                 <div v-if="msg.status === 'running'" class="thinking-bar" role="status" aria-live="polite">
