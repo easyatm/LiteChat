@@ -26,7 +26,12 @@ export const language = tab => ({
 }[ext(tab)] || 'plaintext');
 export const canPreview = tab => tab && !image(tab) && !binary(tab) && ['svg', 'md', 'csv', 'json'].includes(ext(tab));
 export const warn = error => showToast(error?.message || '操作失败');
-export const labels = { create: '创建', save: '保存', upload: '上传', copy: '复制', template: '模板导入', move: '移动', trash: '移入回收站', restore: '恢复', revert: '还原', tool: '工具产出', output: '助手生成' };
+export const labels = {
+  create: '创建', save: '保存', upload: '上传', copy: '复制', template: '模板导入',
+  move: '移动', trash: '移入回收站', restore: '恢复', revert: '还原',
+  tool: '工具产出', output: '助手生成',
+  external_save: '外部修改', external_create: '外部创建', external_delete: '外部删除', external_mkdir: '外部建目录',
+};
 
 const textOf = async file => (image(file) || binary(file)) ? '' : (await loadFile(file)).text();
 const STORAGE_PREFIX = 'litechat_wb:';
@@ -321,11 +326,33 @@ export function useWorkbench() {
       if (fresh.version === tab.version || tab.saving) continue;
       const isBin = binary(fresh);
       const isImg = image(fresh);
-      const text = (isBin || isImg) ? '' : await textOf(fresh);
+      const wasDeleted = Boolean(tab.deleted);
+      const isNowDeleted = Boolean(fresh.deleted);
+      // 外部删除时不再尝试请求当前版本正文
+      const text = (isBin || isImg || isNowDeleted) ? '' : await textOf(fresh);
       if (request !== refreshId || stopped || tab.saving) return;
-      if (dirty(tab)) tab.conflict = { ...fresh, text };
-      else Object.assign(tab, fresh, { base: text, text, binary: isBin, conflict: null });
+
+      if (dirty(tab)) {
+        // 本地有未保存修改：如果外部最新内容与本地完全一致，则自动解除冲突并对齐基线
+        if (!isNowDeleted && !isImg && !isBin && text === tab.text) {
+          Object.assign(tab, fresh, { base: text, text, binary: isBin, deleted: 0, conflict: null });
+        } else {
+          tab.conflict = { ...fresh, text, deleted: isNowDeleted };
+        }
+      } else {
+        // 本地无未保存修改：自动重新加载最新内容（保持当前模式与光标）
+        const fileName = fresh.path.split('/').pop();
+        Object.assign(tab, fresh, { base: text, text, binary: isBin, deleted: isNowDeleted ? 1 : 0, conflict: null });
+        if (!wasDeleted && isNowDeleted) {
+          showToast(`文件已被外部删除：${fileName}`);
+        } else if (wasDeleted && !isNowDeleted) {
+          showToast(`文件已重新出现并加载：${fileName}`);
+        } else if (tab === active.value) {
+          showToast(`已自动重新加载：${fileName}`);
+        }
+      }
       if (tab === active.value) await getHistory();
+      schedulePersist();
     }
   }
 
@@ -608,13 +635,47 @@ export function useWorkbench() {
     await refresh();
   }
 
-  function resolveConflict(discard) {
+  async function resolveConflict(action = 'merge') {
     const tab = active.value;
+    if (!tab?.conflict) return;
     const fresh = tab.conflict;
-    const text = discard ? fresh.text : tab.text;
-    Object.assign(tab, fresh, { text, base: fresh.text, conflict: null });
+    if (action === 'discard' || action === true) {
+      // 放弃本地未保存更改，直接加载外部最新版本
+      const ok = await showConfirm(`确定放弃「${tab.path}」的本地修改并加载外部最新版本吗？`, {
+        title: '加载外部版本',
+        confirmText: '加载外部版本',
+        cancelText: '取消',
+        defaultIndex: 1,
+        danger: true,
+      });
+      if (!ok) return;
+      Object.assign(tab, fresh, { text: fresh.text, base: fresh.text, conflict: null, deleted: fresh.deleted ? 1 : 0 });
+      display('edit');
+      schedulePersist();
+      showToast('已加载外部最新版本');
+      return;
+    }
+    if (action === 'overwrite') {
+      // 用本地修改强制覆盖外部最新版本
+      if (fresh.deleted) {
+        const localText = tab.text;
+        tabs.value = tabs.value.filter(item => item !== tab);
+        await create('file', tab.path, localText);
+        showToast('已重新保存到磁盘');
+        return;
+      }
+      const localText = tab.text;
+      Object.assign(tab, fresh, { text: localText, base: fresh.text, conflict: null, deleted: 0 });
+      await save(tab);
+      display('edit');
+      showToast('已覆盖保存为本地版本');
+      return;
+    }
+    // merge / false：保留本地编辑内容，以最新外部版本作为新的保存基线
+    Object.assign(tab, fresh, { text: tab.text, base: fresh.text, conflict: null, deleted: fresh.deleted ? 1 : 0 });
     display('edit');
     schedulePersist();
+    showToast('已更新基线，请继续编辑并保存');
   }
 
   function attach(tab) {
@@ -747,6 +808,10 @@ export function useWorkbench() {
   watch(() => tabs.value.map(tab => `${tab.id}:${tab.text === tab.base ? 0 : 1}:${tab.preview ? 1 : 0}`), () => {
     for (const tab of tabs.value) {
       if (tab.preview && dirty(tab)) tab.preview = false;
+      // 若用户手动修改使本地内容与外部版本完全一致，自动清除冲突提示
+      if (tab.conflict && !tab.conflict.deleted && !image(tab) && !binary(tab) && tab.text === tab.conflict.text) {
+        Object.assign(tab, tab.conflict, { base: tab.text, conflict: null });
+      }
     }
     state.dirtyPaths = tabs.value.filter(dirty).map(tab => tab.path);
     schedulePersist();
@@ -757,9 +822,17 @@ export function useWorkbench() {
     if (project.value) localStorage.setItem(`litechat_chat:${space.value}`, id);
   });
 
+  function onWindowFocus() {
+    if (document.visibilityState === 'visible' && space.value) {
+      refresh().catch(warn);
+    }
+  }
+
   onMounted(async () => {
     window.addEventListener('beforeunload', flushPersist);
     window.addEventListener('pagehide', flushPersist);
+    window.addEventListener('focus', onWindowFocus);
+    document.addEventListener('visibilitychange', onWindowFocus);
     window.addEventListener('message', receive);
     try {
       if (!project.value) spaces.value = (await api('/api/workspaces')).spaces;
@@ -781,6 +854,8 @@ export function useWorkbench() {
     state.dirtyPaths = [];
     window.removeEventListener('beforeunload', flushPersist);
     window.removeEventListener('pagehide', flushPersist);
+    window.removeEventListener('focus', onWindowFocus);
+    document.removeEventListener('visibilitychange', onWindowFocus);
     window.removeEventListener('message', receive);
   });
 

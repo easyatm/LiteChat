@@ -16,6 +16,7 @@ import shortcutRoutes from './routes/shortcut.js';
 import upstreamLogsRoutes from './routes/upstreamLogs.js';
 import { expirePendingToolCalls } from './services/chat.js';
 import { cleanupExpiredDrafts, migrateAttachments } from './services/files.js';
+import { closeAllSpaceWatchers } from './services/workspaceWatcher.js';
 import { closeUpstreamLogsDb, initUpstreamLogsDb } from './services/upstreamLogs.js';
 import { migrateWorkspaceLayout } from './services/workspace.js';
 import workspaceRoutes from './routes/workspaces.js';
@@ -161,6 +162,7 @@ export function createLiteChatServer({ dbPath = null, upstreamLogsDbPath = null 
 
   async function shutdown() {
     clearInterval(cleanupTimer);
+    closeAllSpaceWatchers();
     wsController.close();
     mcpManager.disposeAll();
     // 主动关闭 keep-alive 连接，防止停止服务时挂起

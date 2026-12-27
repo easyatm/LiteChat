@@ -11,6 +11,7 @@ import { createLiteChatServer } from '../server/index.js';
 import { createConversation, handleWebChatSend, handleWebToolConfirm } from '../server/services/chat.js';
 import { archiveDraftsToConversation, migrateAttachments, saveDraftUpload } from '../server/services/files.js';
 import { atPath, byId, copyNode, disk, findSpaceDirs, formatWorkspacePrefix, history, historyDir, migrateWorkspaceLayout, mutate, nodes, one, run, snapshot, spaceDirName, uniquePath } from '../server/services/workspace.js';
+import { markInternalWrite, syncDiskPath } from '../server/services/workspaceWatcher.js';
 import { editText, executeWorkspaceTool, workspaceTools } from '../server/services/workspaceTools.js';
 import { projectPath } from '../web/src/lib/preview.js';
 
@@ -328,4 +329,30 @@ test('工作台扩展能力：纯 UUID、任意文件类型、数字递增重命
   });
   assert.equal(restoreRes.status, 200);
   assert.ok(atPath(proj.id, 'dropDir (2)/sub/raw.custom'));
+
+  // 验证磁盘外部修改实时同步：外部创建 -> 修改 -> 相同内容去重 -> 内部写入抑制 -> 外部删除
+  const extFilePath = path.join(disk(proj.id), 'ext.txt');
+  fs.writeFileSync(extFilePath, 'v1', 'utf8');
+  assert.equal(syncDiskPath(proj.id, 'ext.txt'), true);
+  const extNode1 = atPath(proj.id, 'ext.txt');
+  assert.equal(extNode1?.action, 'external_create');
+  // 摘要未变化不重复写入新版本
+  assert.equal(syncDiskPath(proj.id, 'ext.txt'), false);
+  // 外部编辑更新内容
+  fs.writeFileSync(extFilePath, 'v2', 'utf8');
+  assert.equal(syncDiskPath(proj.id, 'ext.txt'), true);
+  const extNode2 = atPath(proj.id, 'ext.txt');
+  assert.equal(extNode2?.action, 'external_save');
+  assert.notEqual(extNode2?.version, extNode1?.version);
+  // 内部写入抑制窗口内忽略
+  markInternalWrite(proj.id, 'ext.txt', 2000);
+  fs.writeFileSync(extFilePath, 'v3-internal', 'utf8');
+  assert.equal(syncDiskPath(proj.id, 'ext.txt'), false);
+  // 外部删除同步标记 deleted=1
+  const delFilePath = path.join(disk(proj.id), 'ext_del.txt');
+  fs.writeFileSync(delFilePath, 'bye', 'utf8');
+  assert.equal(syncDiskPath(proj.id, 'ext_del.txt'), true);
+  fs.unlinkSync(delFilePath);
+  assert.equal(syncDiskPath(proj.id, 'ext_del.txt'), true);
+  assert.equal(atPath(proj.id, 'ext_del.txt'), undefined);
 });

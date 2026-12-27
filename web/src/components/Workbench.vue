@@ -980,12 +980,28 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-if="active?.conflict" class="ide-bar wrap notice warn">外部已修改
-          <button @click="inspect(active.conflict.text)">最新与本地</button>
-          <button @click="inspect(active.base)">基线与本地</button>
-          <button v-if="!active.conflict.deleted" @click="resolveConflict(false)">以最新为基线手工合并</button>
-          <button @click="resolveConflict(true)">放弃本地</button>
-          <button @click="begin('file', null, active.text)">另存为</button>
+        <div v-if="active?.conflict" class="conflict-bar" role="alert">
+          <div class="conflict-msg">
+            <Icon name="info" :size="15" />
+            <span>{{ active.conflict.deleted ? '此文件已在外部被删除，当前保留了你的未保存修改' : '此文件已在外部被修改，当前存在未保存的本地更改' }}</span>
+          </div>
+          <div class="conflict-actions">
+            <button v-if="!active.conflict.deleted" type="button" class="conflict-btn" @click="inspect(active.conflict.text)">对比差异</button>
+            <button v-if="!active.conflict.deleted" type="button" class="conflict-btn" @click="resolveConflict('discard').catch(warn)">加载外部版本</button>
+            <button type="button" class="conflict-btn is-primary" @click="resolveConflict('overwrite').catch(warn)">{{ active.conflict.deleted ? '重新保存到磁盘' : '覆盖保存' }}</button>
+            <button v-if="!active.conflict.deleted" type="button" class="conflict-btn" @click="resolveConflict('merge').catch(warn)">更新基线继续编辑</button>
+            <button type="button" class="conflict-btn" @click="begin('file', null, active.text)">另存为</button>
+          </div>
+        </div>
+        <div v-else-if="active?.deleted && !trash" class="conflict-bar" role="status">
+          <div class="conflict-msg">
+            <Icon name="info" :size="15" />
+            <span>此文件已被外部删除</span>
+          </div>
+          <div class="conflict-actions">
+            <button v-if="!readonly && !image(active) && !binary(active)" type="button" class="conflict-btn is-primary" @click="create('file', active.path, active.text).catch(warn)">重新保存到磁盘</button>
+            <button type="button" class="conflict-btn" @click="closeTab(active).catch(warn)">关闭标签</button>
+          </div>
         </div>
 
         <div class="editor-pane">

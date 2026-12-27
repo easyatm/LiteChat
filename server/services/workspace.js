@@ -5,6 +5,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { getDb, runTransaction } from '../db.js';
 import { inspectTextBuffer, inspectImageBuffer } from './imageHelper.js';
+import { markInternalWrite } from './workspaceWatcher.js';
 
 export const changes = new EventEmitter();
 export const permissions = ['off', 'read', 'write'];
@@ -405,6 +406,10 @@ export function publish(space, item, meta = {}) {
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, version, item.id, item.path, item.storage_key ?? null, item.size || 0, item.mime || '',
     meta.action, meta.actor || '用户', meta.created || Date.now(), meta.conversation || null, meta.message || null, meta.callId || null, meta.source || null, item.digest || null);
   const seq = Number(result.lastInsertRowid);
+  // 内部写入短暂抑制磁盘 fs.watch 回声，避免重复生成 external_save 版本
+  if (!String(meta.action || '').startsWith('external_')) {
+    markInternalWrite(space, item.path);
+  }
   queueMicrotask(() => {
     if (changes.listenerCount('change') && one('SELECT id FROM workspace_versions WHERE id=?', version)) {
       changes.emit('change', { space, id: item.id, version, seq, action: meta.action, path: item.path });

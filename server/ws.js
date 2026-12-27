@@ -1,4 +1,5 @@
 import { changes } from './services/workspace.js';
+import { unwatchSpaceDisk, watchSpaceDisk } from './services/workspaceWatcher.js';
 import { WebSocketServer } from 'ws';
 import { config } from './config.js';
 import { getDb, writeAuditLog } from './db.js';
@@ -163,7 +164,13 @@ export function attachWebSocketServer(httpServer) {
       if (client.space === payload.space) sendJson(ws, 'workspace.changed', payload);
     };
     changes.on('change', onChange);
-    ws.once('close', () => changes.off('change', onChange));
+    ws.once('close', () => {
+      changes.off('change', onChange);
+      if (client.space) {
+        unwatchSpaceDisk(client.space);
+        client.space = '';
+      }
+    });
     logger.info('WS', '连接已建立', {
       ip: accessInfo.clientIp,
       lan: auth.trustedLan ? 'yes' : 'no',
@@ -207,7 +214,12 @@ export function attachWebSocketServer(httpServer) {
 
       try {
         if (event === 'workspace.watch') {
-          client.space = String(data.space || '');
+          const nextSpace = String(data.space || '');
+          if (client.space !== nextSpace) {
+            if (client.space) unwatchSpaceDisk(client.space);
+            client.space = nextSpace;
+            if (client.space) watchSpaceDisk(client.space);
+          }
         } else if (event === 'chat.send') {
           await handleWebChatSend({
             projectId: data.projectId || '',
