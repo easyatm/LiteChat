@@ -49,16 +49,23 @@ router.patch('/projects/:id', saveProject);
 function saveProject(req, res) {
   const existing = req.params.id && project(req.params.id);
   const id = existing?.id || randomUUID();
-  const { name = existing?.name, permission = existing?.permission || 'write', agent, version } = req.body;
+  const {
+    name = existing?.name,
+    permission = existing?.permission || 'write',
+    description = existing?.description || '',
+    agent,
+    version,
+  } = req.body;
   if (typeof name !== 'string' || !name.trim() || name.length > 80 || !permissions.includes(permission)) fail('invalid_input', '项目名称或权限无效');
+  if (typeof description !== 'string' || description.length > 20_000) fail('invalid_input', '项目介绍需为文本且不超过 20000 字');
   if (existing) {
-    run('UPDATE projects SET name=?,permission=? WHERE id=?', name.trim(), permission, id);
+    run('UPDATE projects SET name=?,permission=?,description=? WHERE id=?', name.trim(), permission, description, id);
     expirePendingToolCalls();
   } else {
     const created = [];
     try {
       runTransaction(() => {
-        run('INSERT INTO projects VALUES(?,?,?,?)', id, name.trim(), permission, Date.now());
+        run('INSERT INTO projects(id,name,permission,description,created_at) VALUES(?,?,?,?,?)', id, name.trim(), permission, description, Date.now());
         if (agent) importTemplate(id, agent, version, false, created);
       });
     } catch (error) {

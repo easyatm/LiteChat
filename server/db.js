@@ -106,7 +106,7 @@ CREATE INDEX IF NOT EXISTS idx_conversations_source_updated
   ON conversations(source, deleted_at, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS projects (
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, permission TEXT NOT NULL, created_at INTEGER NOT NULL
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, permission TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS project_mcp_servers (
   project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
@@ -374,6 +374,7 @@ function migrateSchema(db) {
   ensureColumn('tool_calls', 'text_offset', 'INTEGER');
   ensureColumn('agents', 'workspace_permission', "TEXT NOT NULL DEFAULT 'off'");
   ensureColumn('conversations', 'project_id', 'TEXT REFERENCES projects(id)');
+  ensureColumn('projects', 'description', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('workspace_files', 'node_id', 'TEXT');
   ensureColumn('workspace_files', 'file_version', 'TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS idx_project_chats ON conversations(project_id,deleted_at)');

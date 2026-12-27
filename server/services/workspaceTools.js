@@ -13,6 +13,7 @@ const range = { startLine: positive, endLine: positive };
 const schema = (properties, required) => ({ type: 'object', properties, required, additionalProperties: false });
 const edits = { type: 'array', minItems: 1, maxItems: 50, items: schema({ ...range, oldText: string, newText: string }, ['oldText', 'newText']) };
 const definitions = [
+  ['info', '获取当前项目（工作区）的基本信息与描述介绍，包括名称、权限级别及项目说明。建议在首次开始任务或需要了解项目背景、目录约定与注意事项时优先调用。', {}],
   ['list', '列一层目录，根路径为空串，路径均相对当前资料空间', page],
   ['search', '递归搜索当前资料空间的文件正文，忽略大小写，按文件返回路径、行号和匹配行。正则可用 | 同时搜索多个关键词。', {
     query: { ...string, minLength: 1, maxLength: 1024, description: '搜索文本或正则表达式。' },
@@ -28,9 +29,9 @@ const definitions = [
   ['delete', '移入回收站，仅限文件或空目录', {}],
 ].map(([suffix, description, props, required = []]) => {
   const name = `workspace_${suffix}`;
-  const input = suffix === 'search' ? schema(props, required) : schema({ path: string, ...props }, ['path', ...required]);
+  const input = suffix === 'search' || suffix === 'info' ? schema(props, required) : schema({ path: string, ...props }, ['path', ...required]);
   return { tool_id: name, tool_name: name, functionName: name, service_id: 'workspace', service_name: '资料空间',
-    description, input_schema_json: JSON.stringify(input), write: !['list', 'search', 'read'].includes(suffix) };
+    description, input_schema_json: JSON.stringify(input), write: !['info', 'list', 'search', 'read'].includes(suffix) };
 });
 
 export { definitions as workspaceToolDefinitions };
@@ -180,7 +181,34 @@ async function search(space, args, signal) {
   }
 }
 
+function getSpaceInfo(space) {
+  const proj = one('SELECT id, name, permission, description, created_at FROM projects WHERE id=?', space);
+  if (proj) {
+    return {
+      kind: 'project',
+      id: proj.id,
+      name: proj.name,
+      permission: proj.permission,
+      description: proj.description || '',
+      createdAt: proj.created_at,
+    };
+  }
+  const conv = one('SELECT id, title, created_at FROM conversations WHERE id=? AND deleted_at IS NULL', space);
+  if (!conv) fail('not_found', '空间不存在');
+  return {
+    kind: 'conversation',
+    id: conv.id,
+    name: conv.title || '独立对话空间',
+    permission: 'write',
+    description: '',
+    createdAt: conv.created_at,
+  };
+}
+
 function performInSpace(space, name, args, meta = {}, supportsVision = false) {
+  if (name === 'workspace_info') {
+    return getSpaceInfo(space);
+  }
   const target = validPath(args.path, name === 'workspace_list');
   const node = target && atPath(space, target);
   if (name === 'workspace_list') {
@@ -212,6 +240,7 @@ export function executeWorkspaceTool(chat, name, args, callId, message, supports
     const meta = { conversation: chat.id, message, callId, actor: chat.agent_name_snapshot };
     const result = performInSpace(space, name, args, meta, supportsVision);
     if (name === 'workspace_read') return { ...result, isError: false };
+    if (name === 'workspace_info') return { text: JSON.stringify({ ok: true, ...result }), isError: false };
     return { text: JSON.stringify({ ok: true, path: args.path, ...result }), isError: false };
   } catch (error) {
     return { text: JSON.stringify({ ok: false, path: args.path, ...(error.issue || { code: 'io_error', message: '文件操作失败' }) }), isError: true };
@@ -229,6 +258,7 @@ export async function executeSpaceWorkspaceTool(space, permission, name, args = 
     if (name === 'workspace_search') return await search(space, args, signal);
     const result = performInSpace(space, name, args, { actor: meta.actor || 'MCP', ...meta }, true);
     if (name === 'workspace_read') return { ...result, isError: false };
+    if (name === 'workspace_info') return { text: JSON.stringify({ ok: true, ...result }), isError: false };
     return { text: JSON.stringify({ ok: true, path: args.path, ...result }), isError: false };
   } catch (error) {
     return { text: JSON.stringify({ ok: false, path: args?.path, ...(error.issue || { code: 'io_error', message: '文件操作失败' }) }), isError: true };

@@ -47,10 +47,11 @@ test('项目独立 MCP Server：使用项目 UUID、免网页认证、可选密�
     const projRes = await fetch(`${baseUrl}/api/projects`, {
       method: 'POST',
       headers: adminHeaders,
-      body: JSON.stringify({ name: 'MCP演示项目', permission: 'write' }),
+      body: JSON.stringify({ name: 'MCP演示项目', permission: 'write', description: '用于测试项目介绍与 MCP 调用' }),
     });
     assert.equal(projRes.status, 200);
     const project = await projRes.json();
+    assert.equal(project.description, '用于测试项目介绍与 MCP 调用');
 
     // 默认未启用
     const cfgRes0 = await fetch(`${baseUrl}/api/projects/${project.id}/mcp`, { headers: adminHeaders });
@@ -59,7 +60,7 @@ test('项目独立 MCP Server：使用项目 UUID、免网页认证、可选密�
     assert.equal(cfg0.enabled, false);
     assert.equal(cfg0.token, project.id);
     assert.equal(cfg0.url, `http://127.0.0.1:${addr.port}/mcp/${project.id}`);
-    assert.equal(cfg0.tools.length, 8);
+    assert.equal(cfg0.tools.length, 9);
 
     // 未启用时返回 404
     const disabledCall = await rpc(cfg0.url, { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
@@ -92,7 +93,20 @@ test('项目独立 MCP Server：使用项目 UUID、免网页认证、可选密�
 
     const listToolsRes = await rpc(cfg1.url, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, remoteHeaders);
     assert.equal(listToolsRes.status, 200);
-    assert.equal(listToolsRes.json.result.tools.length, 8);
+    assert.equal(listToolsRes.json.result.tools.length, 9);
+
+    // 调用 workspace_info 获取项目介绍
+    const infoRes = await rpc(cfg1.url, {
+      jsonrpc: '2.0',
+      id: 21,
+      method: 'tools/call',
+      params: { name: 'workspace_info', arguments: {} },
+    }, remoteHeaders);
+    assert.equal(infoRes.status, 200);
+    assert.equal(infoRes.json.result.isError, false);
+    const infoJson = JSON.parse(infoRes.json.result.content[0].text);
+    assert.equal(infoJson.name, 'MCP演示项目');
+    assert.equal(infoJson.description, '用于测试项目介绍与 MCP 调用');
 
     // 写入文件 -> 读取文件 -> 列表验证
     const writeRes = await rpc(cfg1.url, {
@@ -114,9 +128,9 @@ test('项目独立 MCP Server：使用项目 UUID、免网页认证、可选密�
     assert.match(readRes.json.result.content[0].text, /hi from mcp/);
 
     // 实时事件与日志列表均已记录
-    assert.equal(liveEvents.length, 2);
+    assert.equal(liveEvents.length, 3);
     assert.equal(liveEvents[0].projectId, project.id);
-    assert.equal(liveEvents[0].log.toolName, 'workspace_write');
+    assert.equal(liveEvents[0].log.toolName, 'workspace_info');
     assert.equal(liveEvents[0].log.clientIp, '203.0.113.88');
 
     // 设置可选访问密钥
@@ -155,7 +169,7 @@ test('项目独立 MCP Server：使用项目 UUID、免网页认证、可选密�
       body: JSON.stringify({ permission: 'read' }),
     });
     const roList = await rpc(cfg2.url, { jsonrpc: '2.0', id: 7, method: 'tools/list' }, { Authorization: 'Bearer secret-demo-key' });
-    assert.equal(roList.json.result.tools.length, 3);
+    assert.equal(roList.json.result.tools.length, 4);
     const roWrite = await rpc(cfg2.url, {
       jsonrpc: '2.0',
       id: 8,
@@ -171,7 +185,7 @@ test('项目独立 MCP Server：使用项目 UUID、免网页认证、可选密�
     // 日志列表、详情与清空
     const logsRes = await fetch(`${baseUrl}/api/projects/${project.id}/mcp/logs`, { headers: adminHeaders });
     const logsData = await logsRes.json();
-    assert.equal(logsData.logs.length, 5);
+    assert.equal(logsData.logs.length, 6);
     assert.equal(logsData.logs.some((item) => item.status === 'denied'), true);
 
     const detailRes = await fetch(`${baseUrl}/api/projects/${project.id}/mcp/logs/${logsData.logs[0].id}`, { headers: adminHeaders });

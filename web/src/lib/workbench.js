@@ -196,6 +196,8 @@ export function useWorkbench() {
   let refreshPromise = null;
   let refreshQueued = false;
   let treeLoadedFor = '';
+  let lastTreeSig = '';
+  let runPageSeq = 0;
   let timer;
   let persistTimer;
   let stopped = false;
@@ -301,21 +303,24 @@ export function useWorkbench() {
 
   function openMcpLogTab(log) {
     if (!project.value || !log?.id) return;
-    const id = `__mcp_log__:${log.id}`;
-    let tab = tabs.value.find(item => item.id === id);
+    const id = '__mcp_log__';
+    const path = 'MCP 操作记录';
+    let tab = tabs.value.find(item => item.kind === 'mcp-log');
     if (!tab) {
       tab = reactive({
         id,
         kind: 'mcp-log',
         logId: log.id,
         log,
-        path: `MCP: ${log.toolName || log.method || '请求'}`,
+        path,
         binary: false,
         preview: false,
       });
       tabs.value.push(tab);
     } else {
+      tab.logId = log.id;
       tab.log = log;
+      tab.path = path;
     }
     focus(tab, undefined, true);
   }
@@ -464,7 +469,11 @@ export function useWorkbench() {
       tree.value = rows;
       treeLoadedFor = targetSpace;
       ok = true;
+      const nextTreeSig = rows.map(item => `${item.id}:${item.version}:${item.deleted ? 1 : 0}`).join('|');
+      const treeChanged = Boolean(lastTreeSig) && nextTreeSig !== lastTreeSig;
+      lastTreeSig = nextTreeSig;
       selected.value = rows.find(item => item.id === selected.value?.id) || null;
+      let activeHtmlUpdated = false;
       for (const tab of tabs.value) {
         if (!isFileTab(tab)) continue;
         const fresh = rows.find(item => item.id === tab.id);
@@ -495,11 +504,24 @@ export function useWorkbench() {
           } else if (wasDeleted && !isNowDeleted) {
             showToast(`文件已重新出现并加载：${fileName}`);
           } else if (tab === active.value) {
+            if (ext(tab) === 'html') activeHtmlUpdated = true;
             showToast(`已自动重新加载：${fileName}`);
           }
         }
         if (tab === active.value) await getHistory();
         schedulePersist();
+      }
+      // HTML 运行预览状态下，自身或同空间任意依赖（CSS/JS/图片等）变化时自动重新打包刷新 iframe
+      if (
+        (activeHtmlUpdated || treeChanged) &&
+        mode.value === 'run' &&
+        active.value &&
+        isFileTab(active.value) &&
+        ext(active.value) === 'html' &&
+        !active.value.deleted &&
+        !dirty(active.value)
+      ) {
+        await runPage(true);
       }
     } while (refreshQueued && !stopped && epoch === refreshEpoch && targetSpace === space.value);
     return ok;
@@ -612,6 +634,7 @@ export function useWorkbench() {
     refreshPromise = null;
     refreshQueued = false;
     treeLoadedFor = '';
+    lastTreeSig = '';
     tabs.value = [];
     tree.value = [];
     focus(null);
@@ -865,21 +888,29 @@ export function useWorkbench() {
     }
   }
 
-  async function runPage() {
+  async function runPage(silent = false) {
     const tab = active.value;
     if (!tab) return;
-    if (dirty(tab)) throw new Error('请先保存再运行');
-    clearPreviewLogs();
-    page.value = '';
-    runtimeError.value = '';
-    mode.value = 'edit';
-    const html = await bundlePage(tab, tree.value);
-    if (html && active.value === tab && !stopped) {
-      page.value = html;
-      mode.value = 'run';
-      tab.viewMode = 'run';
-      schedulePersist();
+    if (dirty(tab)) {
+      if (silent) return;
+      throw new Error('请先保存再运行');
     }
+    const seq = ++runPageSeq;
+    clearPreviewLogs();
+    runtimeError.value = '';
+    if (!silent) {
+      page.value = '';
+      mode.value = 'edit';
+    }
+    const html = await bundlePage(tab, tree.value);
+    if (seq !== runPageSeq || active.value !== tab || stopped || !html) return;
+    if (silent && mode.value !== 'run') return;
+    // 确保相同 srcdoc 也能重新挂载 iframe 时才切换，避免无变化闪烁
+    if (silent && page.value === html) return;
+    page.value = html;
+    mode.value = 'run';
+    tab.viewMode = 'run';
+    schedulePersist();
   }
 
   async function requestFile() {
@@ -1035,7 +1066,6 @@ export function useWorkbench() {
     }
     clearTimeout(timer);
     timer = setTimeout(() => refresh().catch(warn), 100);
-    if (page.value) showToast('文件已变化，请重新运行');
   });
   watch(() => state.mcpLogEvent, event => {
     if (!project.value || event?.projectId !== project.value.id) return;

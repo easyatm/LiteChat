@@ -135,9 +135,9 @@ test('共享项目：模板、工具授权与确认、版本竞争、旧附件�
   assert.equal(nameHit.match, 'name');
   assert.equal(nameHit.nodeId, file.id);
   assert.equal(executeWorkspaceTool(second,'workspace_read',{ path:'../file' }).isError,true);
-  assert.equal(workspaceTools(first.id).length,8);
+  assert.equal(workspaceTools(first.id).length,9);
   await handleWebChatSend({ conversationId:first.id,text:'edit',emit:()=>{} });
-  assert.equal(calls[0].tools.length,8);
+  assert.equal(calls[0].tools.length,9);
   // manual 模式下先确认 workspace_read，再确认 workspace_edit
   const readPending1 = one(`SELECT * FROM tool_calls WHERE state='pending'`);
   assert.equal(readPending1?.tool_name,'workspace_read');
@@ -195,7 +195,7 @@ test('共享项目：模板、工具授权与确认、版本竞争、旧附件�
     assert.doesNotMatch(JSON.stringify(calls.at(-1).input),/base64/);
   }
   await request(`projects/${space}`,'PATCH',{ permission:'read' });
-  assert.equal(workspaceTools(first.id).length,3);
+  assert.equal(workspaceTools(first.id).length,4);
   assert.equal(executeWorkspaceTool(first,'workspace_mkdir',{ path:'bad' }).isError,true);
   searching = true;
   for (const policy of ['auto', 'manual']) {
@@ -327,7 +327,7 @@ test('工作台扩展能力：纯 UUID、任意文件类型、数字递增重命
   const target = { path:'test.txt' };
   const edit = (oldText, newText) => tool('edit', { ...target, edits:[{ oldText, newText }] });
   const tools = workspaceTools(webChat.id);
-  assert.deepEqual(tools.map(item => item.tool_name), ['workspace_list','workspace_search','workspace_read','workspace_mkdir','workspace_write','workspace_edit','workspace_move','workspace_delete']);
+  assert.deepEqual(tools.map(item => item.tool_name), ['workspace_info','workspace_list','workspace_search','workspace_read','workspace_mkdir','workspace_write','workspace_edit','workspace_move','workspace_delete']);
   assert.doesNotMatch(JSON.stringify(tools), /version|lineCount/i);
   assert.deepEqual(tool('write', { ...target, content:'' }), { ok:true, ...target, action:'create' });
   assert.equal(invoke('read',target),'File: test.txt\n[Empty file]');

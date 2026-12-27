@@ -13,6 +13,7 @@ const emit = defineEmits(['updated', 'mcp-changed']);
 
 const name = ref(props.project.name || '');
 const permission = ref(props.project.permission || 'write');
+const description = ref(props.project.description || '');
 const agent = ref('');
 const templateData = ref(null);
 const conflicts = ref([]);
@@ -48,6 +49,7 @@ watch(
     if (!next) return;
     name.value = next.name || '';
     permission.value = next.permission || 'write';
+    description.value = next.description || '';
   },
 );
 
@@ -97,6 +99,7 @@ async function saveBase() {
     const body = {
       name: name.value,
       permission: permission.value,
+      description: description.value,
       agent: agent.value,
       version: templateData.value?.version,
       rename: rename.value,
@@ -219,6 +222,16 @@ onMounted(loadMcp);
               <option value="read">只读（仅浏览、搜索与读取）</option>
               <option value="write">读写（全部内置文件工具）</option>
             </select>
+          </label>
+          <label class="field proj-span-2">
+            项目介绍
+            <textarea
+              v-model="description"
+              rows="4"
+              maxlength="20000"
+              class="input"
+              placeholder="介绍项目目标、目录结构、约定与注意事项，AI 可通过 workspace_info 工具获取此说明"
+            ></textarea>
           </label>
           <label class="field proj-span-2">
             导入助手模板
