@@ -4,7 +4,8 @@ import { showConfirm, showUnsavedDialog } from './dialog.js';
 import { closeLibrary, showToast, state, switchProject, watchSpace } from './store.js';
 import { bundlePage, loadFile } from './preview.js';
 
-export const dirty = tab => !tab.binary && !image(tab) && tab.text !== tab.base;
+export const isFileTab = tab => !tab?.kind || tab.kind === 'file';
+export const dirty = tab => isFileTab(tab) && !tab.binary && !image(tab) && tab.text !== tab.base;
 export const image = file => Boolean(file?.mime?.startsWith('image/'));
 export const binary = file => {
   const m = file?.mime || '';
@@ -130,6 +131,7 @@ export function useWorkbench() {
   const layout = reactive({
     left: true,
     right: true,
+    sideTab: 'files', // 'files' | 'mcp'
     view: project.value ? 'ai' : 'files',
     explorer: 252,
     assistant: 380,
@@ -138,6 +140,11 @@ export function useWorkbench() {
     consoleOpen: false,
     consoleHeight: 180,
   });
+  // 项目独立 MCP Server 状态与远程调用实时日志
+  const mcpLogs = ref([]);
+  const mcpUnread = ref(0);
+  const mcpEnabled = ref(false);
+  const mcpLoading = ref(false);
   const url = computed(() => `/api/workspaces/${space.value}/nodes`);
   const prefix = computed(() => selected.value?.kind === 'dir' && !selected.value.deleted ? selected.value.path + '/' : '');
 
@@ -200,7 +207,7 @@ export function useWorkbench() {
     if (!space.value || !restored || restoring) return;
     writeStored(space.value, {
       expanded: [...expanded],
-      tabs: tabs.value.map(tab => ({
+      tabs: tabs.value.filter(isFileTab).map(tab => ({
         id: tab.id,
         path: tab.path,
         preview: Boolean(tab.preview),
@@ -212,7 +219,7 @@ export function useWorkbench() {
         base: dirty(tab) ? tab.base : undefined,
         version: tab.version,
       })),
-      active: active.value?.id || null,
+      active: isFileTab(active.value) ? (active.value?.id || null) : null,
       mode: mode.value === 'diff' ? (active.value?.viewMode || 'edit') : mode.value,
       layout: { ...layout },
     });
@@ -247,6 +254,14 @@ export function useWorkbench() {
       return;
     }
     active.value = tab || null;
+    if (tab && !isFileTab(tab)) {
+      page.value = '';
+      runtimeError.value = '';
+      mode.value = 'edit';
+      timeline.value = [];
+      if (switchView) layout.view = 'edit';
+      return;
+    }
     if (tab) {
       selected.value = tree.value.find(item => item.id === tab.id) || null;
       const candidate = preferredMode || tab.viewMode || defaultViewMode(tab);
@@ -268,6 +283,97 @@ export function useWorkbench() {
     schedulePersist();
   }
 
+  function openSettingsTab() {
+    if (!project.value) return;
+    let tab = tabs.value.find(item => item.kind === 'settings');
+    if (!tab) {
+      tab = reactive({
+        id: '__project_settings__',
+        kind: 'settings',
+        path: '项目设置',
+        binary: false,
+        preview: false,
+      });
+      tabs.value.push(tab);
+    }
+    focus(tab, undefined, true);
+  }
+
+  function openMcpLogTab(log) {
+    if (!project.value || !log?.id) return;
+    const id = `__mcp_log__:${log.id}`;
+    let tab = tabs.value.find(item => item.id === id);
+    if (!tab) {
+      tab = reactive({
+        id,
+        kind: 'mcp-log',
+        logId: log.id,
+        log,
+        path: `MCP: ${log.toolName || log.method || '请求'}`,
+        binary: false,
+        preview: false,
+      });
+      tabs.value.push(tab);
+    } else {
+      tab.log = log;
+    }
+    focus(tab, undefined, true);
+  }
+
+  async function loadMcpStatus() {
+    if (!project.value) return;
+    try {
+      const cfg = await api(`/api/projects/${project.value.id}/mcp`);
+      mcpEnabled.value = Boolean(cfg.enabled);
+    } catch {
+      // 忽略静默探测失败
+    }
+  }
+
+  async function loadMcpLogs() {
+    if (!project.value) return;
+    mcpLoading.value = true;
+    try {
+      const res = await api(`/api/projects/${project.value.id}/mcp/logs?limit=100`);
+      mcpLogs.value = Array.isArray(res.logs) ? res.logs : [];
+    } catch (err) {
+      warn(err);
+    } finally {
+      mcpLoading.value = false;
+    }
+  }
+
+  async function clearMcpLogs() {
+    if (!project.value) return;
+    const ok = await showConfirm('确定清空当前项目的全部远程 MCP 调用记录？', {
+      title: '清空操作记录',
+      confirmText: '清空',
+      cancelText: '取消',
+      defaultIndex: 1,
+      danger: true,
+    });
+    if (!ok) return;
+    await api(`/api/projects/${project.value.id}/mcp/logs`, { method: 'DELETE' });
+    mcpLogs.value = [];
+    mcpUnread.value = 0;
+  }
+
+  function toggleSideTab(nextTab) {
+    if (layout.left && layout.sideTab === nextTab) {
+      layout.left = false;
+      return;
+    }
+    layout.sideTab = nextTab;
+    layout.left = true;
+    if (nextTab === 'mcp') {
+      mcpUnread.value = 0;
+      layout.view = 'mcp';
+      loadMcpLogs();
+    } else {
+      layout.view = 'files';
+    }
+  }
+
   function pinTab(tab) {
     if (tab && tab.preview) {
       tab.preview = false;
@@ -278,7 +384,7 @@ export function useWorkbench() {
   async function getHistory(more = false) {
     const tab = active.value;
     if (!more) timeline.value = [];
-    if (!tab) return;
+    if (!tab || !isFileTab(tab)) return;
     const cursor = more ? timeline.value.at(-1)?.seq : '';
     const result = await api(`/api/files/${tab.id}/history?cursor=${cursor}`);
     if (tab === active.value) timeline.value = more ? [...timeline.value, ...result.entries] : result.entries;
@@ -360,6 +466,7 @@ export function useWorkbench() {
       ok = true;
       selected.value = rows.find(item => item.id === selected.value?.id) || null;
       for (const tab of tabs.value) {
+        if (!isFileTab(tab)) continue;
         const fresh = rows.find(item => item.id === tab.id);
         if (!fresh) continue;
         if (fresh.version === tab.version || tab.saving) continue;
@@ -862,11 +969,14 @@ export function useWorkbench() {
       if (saved.layout) {
         Object.assign(layout, saved.layout);
         // 移动端进入项目时默认显示聊天，除非用户已明确处于其它有效视图
-        if (project.value && isMobile && !['ai', 'files', 'edit'].includes(layout.view)) {
+        if (project.value && isMobile && !['ai', 'files', 'mcp', 'edit'].includes(layout.view)) {
           layout.view = 'ai';
         }
-        if (!project.value && layout.view === 'ai') {
+        if (!project.value && (layout.view === 'ai' || layout.view === 'mcp')) {
           layout.view = 'files';
+        }
+        if (!project.value && layout.sideTab === 'mcp') {
+          layout.sideTab = 'files';
         }
       } else if (project.value && isMobile) {
         layout.view = 'ai';
@@ -927,10 +1037,31 @@ export function useWorkbench() {
     timer = setTimeout(() => refresh().catch(warn), 100);
     if (page.value) showToast('文件已变化，请重新运行');
   });
+  watch(() => state.mcpLogEvent, event => {
+    if (!project.value || event?.projectId !== project.value.id) return;
+    if (event.cleared) {
+      mcpLogs.value = [];
+      mcpUnread.value = 0;
+      return;
+    }
+    if (event.log) {
+      mcpLogs.value = [event.log, ...mcpLogs.value.filter(item => item.id !== event.log.id)].slice(0, 200);
+      if (!layout.left || layout.sideTab !== 'mcp') {
+        mcpUnread.value = Math.min(99, mcpUnread.value + 1);
+      }
+    }
+  });
+  watch(() => state.openProjectSettingsId, id => {
+    if (id && project.value?.id === id) {
+      state.openProjectSettingsId = '';
+      openSettingsTab();
+    }
+  });
   watch(() => state.wsConnected, online => { if (online && restored) refresh().catch(warn); });
   // 监听标签内容、斜体预览态与视图模式变化（确保持续编辑与切换模式都能实时持久化）
-  watch(() => tabs.value.map(tab => [tab.id, tab.preview, tab.viewMode, tab.text]), () => {
+  watch(() => tabs.value.filter(isFileTab).map(tab => [tab.id, tab.preview, tab.viewMode, tab.text]), () => {
     for (const tab of tabs.value) {
+      if (!isFileTab(tab)) continue;
       if (tab.preview && dirty(tab)) tab.preview = false;
       // 若用户手动修改使本地内容与外部版本完全一致，自动清除冲突提示
       if (tab.conflict && !tab.conflict.deleted && !image(tab) && !binary(tab) && tab.text === tab.conflict.text) {
@@ -941,7 +1072,7 @@ export function useWorkbench() {
     schedulePersist();
   });
   watch(() => [...expanded], schedulePersist);
-  watch(() => [layout.left, layout.right, layout.view, layout.explorer, layout.assistant, layout.timelineOpen, layout.timelineHeight, layout.consoleOpen, layout.consoleHeight], schedulePersist);
+  watch(() => [layout.left, layout.right, layout.sideTab, layout.view, layout.explorer, layout.assistant, layout.timelineOpen, layout.timelineHeight, layout.consoleOpen, layout.consoleHeight], schedulePersist);
   watch(() => state.activeChatId, id => {
     if (project.value) localStorage.setItem(`litechat_chat:${space.value}`, id);
   });
@@ -965,6 +1096,14 @@ export function useWorkbench() {
       const loaded = await refresh();
       if (loaded && !stopped) await restoreState();
       if (state.fileRequest) await requestFile();
+      if (project.value) {
+        loadMcpStatus();
+        loadMcpLogs();
+        if (state.openProjectSettingsId === project.value.id) {
+          state.openProjectSettingsId = '';
+          openSettingsTab();
+        }
+      }
     } catch (error) {
       warn(error);
     }
@@ -985,6 +1124,8 @@ export function useWorkbench() {
 
   return {
     project, spaces, space, current, readonly, tree, tabs, active, selected, expanded, search, trash, timeline, diff, mode, page, frame, runtimeError, previewLogs, clearPreviewLogs, clipboard, layout, prefix, visible,
+    mcpLogs, mcpUnread, mcpEnabled, mcpLoading,
     display, focus, pinTab, getHistory, open, refresh, save, closeTab, closeTabs, revealInExplorer, revealInTree, leave, choose, create, uploadFile, uploadBatch, copyNodeTo, modify, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
+    openSettingsTab, openMcpLogTab, loadMcpStatus, loadMcpLogs, clearMcpLogs, toggleSideTab,
   };
 }

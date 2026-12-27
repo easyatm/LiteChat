@@ -148,7 +148,12 @@ async function handleLogout() {
       <template v-if="projectView">
         <div v-for="project in state.projects" :key="project.id" class="hist">
           <button class="open" @click="switchProject(project).catch(err => showToast(err.message))"><Icon name="folder" :size="17" /><span class="ell">{{ project.name }}</span></button>
-          <button class="ico" title="项目设置" :aria-label="`管理 ${project.name}`" @click="state.projectDialog = project"><Icon name="more" /></button>
+          <button
+            class="ico"
+            title="项目设置"
+            :aria-label="`管理 ${project.name}`"
+            @click="state.openProjectSettingsId = project.id; switchProject(project).catch(err => showToast(err.message))"
+          ><Icon name="more" /></button>
         </div>
         <div v-if="!state.projects.length" class="empty">暂无项目</div>
       </template>

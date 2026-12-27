@@ -78,6 +78,8 @@ export const iconPaths = {
   newFile: 'M5 3h9l5 5v13H5zM14 3v6h5M12 12v6m-3-3h6',
   newFolder: 'M3 7a2 2 0 0 1 2-2h4.2l2 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 11v5m-2.5-2.5h5',
   files: 'M9 3h7l4 4v11H9zM16 3v4h4M5 7v14h11',
+  activity: 'M3 12h4l3-8 4 16 3-8h4',
+  key: 'M15.5 7.5a4 4 0 1 1-5.6 5.6L4 19v-3h2v-2h2l2-2a4 4 0 0 1 5.5-4.5Zm1 .5h.01',
   chatWidth: 'M4 5v14M20 5v14M7.5 12h9m-2.5-2.5L16.5 12 14 14.5m-4-5L7.5 12 10 14.5',
   alignLeft: 'M4 6h16M4 12h10M4 18h14',
   alignCenter: 'M4 6h16M7 12h10M5 18h14',

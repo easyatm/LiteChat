@@ -44,6 +44,8 @@ export const state = reactive({
   projectDialog: null,
   fileRequest: null,
   spaceEvent: null,
+  mcpLogEvent: null,
+  openProjectSettingsId: '',
   watchedSpace: '',
   dirtyPaths: [],
   templateVersion: '',
@@ -363,6 +365,14 @@ function syncNewChatSelection() {
 function handleWsEvent(event, data) {
   if (event === 'workspace.changed') {
     if (state.watchedSpace === data.space) state.spaceEvent = data;
+    return;
+  }
+  if (event === 'project.mcp.log') {
+    if (state.watchedSpace === data.projectId) state.mcpLogEvent = data;
+    return;
+  }
+  if (event === 'project.mcp.cleared') {
+    if (state.watchedSpace === data.projectId) state.mcpLogEvent = { projectId: data.projectId, cleared: true, at: Date.now() };
     return;
   }
   if (event === 'ws.unauthorized') {

@@ -12,6 +12,7 @@ import {
   binary,
   canPreview,
   collectDroppedEntries,
+  isFileTab,
   dirty,
   image,
   ext,
@@ -22,12 +23,16 @@ import {
 import Icon from './Icon.vue';
 import CodeEditor from './CodeEditor.vue';
 import MarkdownView from './MarkdownView.vue';
+import McpLogTab from './McpLogTab.vue';
 import PathInput from './PathInput.vue';
+import ProjectSettingsTab from './ProjectSettingsTab.vue';
 import './workspace.css';
 
 const {
   project, spaces, space, current, readonly, tree, tabs, active, selected, expanded, search, trash, timeline, diff, mode, page, frame, runtimeError, previewLogs, clearPreviewLogs, clipboard, layout, prefix, visible,
+  mcpLogs, mcpUnread, mcpEnabled, mcpLoading,
   display, focus, pinTab, getHistory, open, refresh, save, closeTab, closeTabs, revealInExplorer, revealInTree, leave, choose, create, uploadBatch, modify, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
+  openSettingsTab, openMcpLogTab, loadMcpLogs, clearMcpLogs, toggleSideTab,
 } = useWorkbench();
 
 const editorPaneEl = ref(null);
@@ -138,7 +143,28 @@ function rowIcon(node) {
 }
 
 function tabIcon(tab) {
+  if (tab?.kind === 'settings') return { icon: 'settings', color: '' };
+  if (tab?.kind === 'mcp-log') return { icon: 'activity', color: '' };
   return getFileIcon(tab, false);
+}
+
+function openFileByPath(filePath) {
+  const node = tree.value.find(item => !item.deleted && item.path === filePath);
+  if (!node) {
+    showToast(`未找到文件：${filePath}`);
+    return;
+  }
+  open(node, undefined, undefined, { preview: false }).catch(warn);
+}
+
+function onMcpChanged(cfg) {
+  mcpEnabled.value = Boolean(cfg?.enabled);
+}
+
+function formatMcpTime(ts) {
+  const d = new Date(ts);
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 function begin(kind, node = null, content = '', customParent = null) {
@@ -283,8 +309,17 @@ function inspect(original) {
 
 function switchMobileView(view) {
   layout.view = view;
-  if (view === 'files') layout.left = true;
-  if (view === 'ai') layout.right = true;
+  if (view === 'files') {
+    layout.sideTab = 'files';
+    layout.left = true;
+  } else if (view === 'mcp') {
+    layout.sideTab = 'mcp';
+    layout.left = true;
+    mcpUnread.value = 0;
+    loadMcpLogs();
+  } else if (view === 'ai') {
+    layout.right = true;
+  }
 }
 
 const mobileTabs = computed(() => (
@@ -292,6 +327,7 @@ const mobileTabs = computed(() => (
     ? [
         { key: 'ai', label: '聊天' },
         { key: 'files', label: '文件' },
+        { key: 'mcp', label: 'MCP' },
         { key: 'edit', label: '编辑' },
       ]
     : [
@@ -733,29 +769,52 @@ onBeforeUnmount(() => {
         >
           <span>{{ tab.label }}</span>
           <i v-if="tab.key === 'edit' && state.dirtyPaths.length" class="mobile-tab-dot" aria-label="有未保存文件"></i>
+          <i v-if="tab.key === 'mcp' && mcpUnread > 0" class="mobile-tab-dot" aria-label="有新的 MCP 操作"></i>
         </button>
       </div>
-      <button v-if="project" class="ico" title="项目设置" aria-label="项目设置" @click="state.projectDialog = project">
+      <button v-if="project" class="ico" title="项目设置" aria-label="项目设置" @click="openSettingsTab">
         <Icon name="settings" :size="19" />
       </button>
       <span v-else class="mobile-bar-spacer"></span>
     </header>
 
     <div class="ide-body">
-      <!-- 仿 VS Code 左侧纵向图标工具栏（仅保留：返回、文件树） -->
+      <!-- 仿 VS Code 左侧纵向图标工具栏（返回、文件树、MCP 记录；项目设置排到最后） -->
       <nav class="activity-bar" aria-label="工作台工具栏">
         <button class="activity-btn" title="返回 LiteChat" aria-label="返回 LiteChat" @click="leave().catch(warn)">
           <Icon name="back" :size="26" />
         </button>
         <button
           class="activity-btn"
-          :class="{ active: layout.left }"
+          :class="{ active: layout.left && layout.sideTab === 'files' }"
           title="文件树"
           aria-label="切换文件树"
-          :aria-pressed="layout.left"
-          @click="layout.left = !layout.left; if (layout.left) layout.view = 'files'"
+          :aria-pressed="layout.left && layout.sideTab === 'files'"
+          @click="toggleSideTab('files')"
         >
           <Icon name="files" :size="26" />
+        </button>
+        <button
+          v-if="project"
+          class="activity-btn"
+          :class="{ active: layout.left && layout.sideTab === 'mcp' }"
+          title="MCP 操作记录"
+          aria-label="切换 MCP 操作记录"
+          :aria-pressed="layout.left && layout.sideTab === 'mcp'"
+          @click="toggleSideTab('mcp')"
+        >
+          <Icon name="activity" :size="26" />
+          <span v-if="mcpUnread > 0" class="activity-badge" :aria-label="`${mcpUnread} 条新记录`">{{ mcpUnread > 9 ? '9+' : mcpUnread }}</span>
+        </button>
+        <button
+          v-if="project"
+          class="activity-btn activity-btn-bottom"
+          :class="{ active: active?.kind === 'settings' }"
+          title="项目设置"
+          aria-label="项目设置"
+          @click="openSettingsTab"
+        >
+          <Icon name="settings" :size="25" />
         </button>
       </nav>
 
@@ -765,12 +824,48 @@ onBeforeUnmount(() => {
         class="explorer"
         tabindex="0"
         :style="{ width: layout.explorer + 'px' }"
-        @keydown="handleTreeKeydown"
+        @keydown="layout.sideTab === 'files' && handleTreeKeydown($event)"
       >
+        <!-- MCP 操作记录侧栏 -->
+        <template v-if="project && layout.sideTab === 'mcp'">
+          <div class="explorer-head">
+            <strong class="ell grow">MCP 操作记录</strong>
+            <span class="mcp-dot-state" :class="{ 'is-on': mcpEnabled }" :title="mcpEnabled ? 'MCP Server 已启用' : 'MCP Server 未启用'"></span>
+            <button class="ico" title="刷新记录" aria-label="刷新记录" @click="loadMcpLogs"><Icon name="retry" :size="15" /></button>
+            <button class="ico" title="清空记录" aria-label="清空记录" :disabled="!mcpLogs.length" @click="clearMcpLogs().catch(warn)"><Icon name="trash" :size="15" /></button>
+          </div>
+          <div class="mcp-log-scroll">
+            <button
+              v-for="item in mcpLogs"
+              :key="item.id"
+              type="button"
+              class="mcp-log-row"
+              :class="{ chosen: active?.kind === 'mcp-log' && active?.logId === item.id, [`is-${item.status}`]: true }"
+              @click="openMcpLogTab(item)"
+            >
+              <div class="mcp-log-row-top">
+                <span class="mcp-status-dot" :class="`is-${item.status}`"></span>
+                <strong class="ell grow">{{ item.toolName || item.method }}</strong>
+                <span class="mcp-log-time">{{ formatMcpTime(item.createdAt) }}</span>
+              </div>
+              <div class="mcp-log-row-sub">
+                <span class="ell grow">{{ item.clientIp || '未知来源' }}</span>
+                <span>{{ item.durationMs }}ms</span>
+              </div>
+            </button>
+            <div v-if="!mcpLogs.length && !mcpLoading" class="mcp-log-empty">
+              <p class="muted">{{ mcpEnabled ? '暂无远程 AI 调用记录' : '当前项目尚未启用 MCP Server' }}</p>
+              <button v-if="!mcpEnabled" type="button" class="btn" @click="openSettingsTab">前往项目设置</button>
+            </div>
+            <p v-if="mcpLoading && !mcpLogs.length" class="empty">正在加载…</p>
+          </div>
+        </template>
+
+        <!-- 文件树侧栏 -->
+        <template v-else>
         <div class="explorer-head">
           <strong class="ell grow">{{ trash ? '回收站' : (project?.name || current?.name || '资料空间') }}</strong>
           <button v-if="trash" class="ico" title="返回目录" aria-label="返回目录" @click="trash = false; selected = null"><Icon name="back" :size="16" /></button>
-          <button v-if="project" class="ico wide-only" title="项目设置" aria-label="项目设置" @click="state.projectDialog = project"><Icon name="settings" :size="16" /></button>
         </div>
 
         <div v-if="!project" class="explorer-space-select">
@@ -914,6 +1009,7 @@ onBeforeUnmount(() => {
           </div>
           <p v-if="!spaces.length" class="empty">暂无资料空间</p>
         </div>
+        </template>
 
         <div class="ide-grip" @pointerdown="resize($event, 'left')"></div>
       </div>
@@ -953,7 +1049,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div v-if="active" class="tab-tools">
+          <div v-if="active && isFileTab(active)" class="tab-tools">
             <!-- 图片查看器工具按钮（纯图标，悬浮显示文字） -->
             <template v-if="image(active)">
               <button class="ico" title="缩小" aria-label="缩小" @click="zoomImage(-0.2)"><Icon name="zoomOut" :size="16" /></button>
@@ -1035,9 +1131,23 @@ onBeforeUnmount(() => {
         </div>
 
         <div ref="editorPaneEl" class="editor-pane">
+          <ProjectSettingsTab
+            v-if="active?.kind === 'settings' && project"
+            :project="project"
+            @mcp-changed="onMcpChanged"
+          />
+
+          <McpLogTab
+            v-else-if="active?.kind === 'mcp-log' && project"
+            :project-id="project.id"
+            :log-id="active.logId"
+            :initial-log="active.log"
+            @open-file="openFileByPath"
+          />
+
           <template v-for="tab in tabs" :key="tab.id">
             <CodeEditor
-              v-if="!image(tab) && !binary(tab)"
+              v-if="isFileTab(tab) && !image(tab) && !binary(tab)"
               v-show="tab === active && mode === 'edit'"
               v-model="tab.text"
               :language="language(tab)"
@@ -1071,7 +1181,7 @@ onBeforeUnmount(() => {
             <CodeEditor v-else :model-value="diff.modified" :compare="diff.original" :language="language(active)" readonly />
           </div>
 
-          <template v-else-if="active">
+          <template v-else-if="active && isFileTab(active)">
             <div v-if="image(active)" ref="imgStageEl" class="image-stage" @wheel="onImageWheel">
               <img
                 class="workspace-image"
@@ -1151,7 +1261,7 @@ onBeforeUnmount(() => {
             </template>
           </template>
 
-          <div v-else class="ide-empty">
+          <div v-else-if="!active" class="ide-empty">
             <Icon name="code" :size="42" />
             <strong>{{ project?.name || current?.name || '资料空间' }}</strong>
             <div class="row wrap">
@@ -1161,7 +1271,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-if="active" class="ide-status">
+        <div v-if="active && isFileTab(active)" class="ide-status">
           <span class="ell grow">{{ active.deleted ? '回收站' : active.conflict ? '冲突' : dirty(active) ? '未保存' : '已保存' }} · {{ formatFileSize(active.size) }}<template v-if="image(active) && imgNatural.width"> · {{ imgNatural.width }}×{{ imgNatural.height }}</template></span>
           <span v-if="!image(active) && !binary(active)">行 {{ active.position.lineNumber }} 列 {{ active.position.column }} · {{ language(active) }} · UTF-8 · {{ active.text.includes('\r\n') ? 'CRLF' : 'LF' }}</span>
         </div>
@@ -1263,11 +1373,13 @@ onBeforeUnmount(() => {
           <button class="ctx-item" :disabled="tabs.indexOf(tabCtxMenu.tab) >= tabs.length - 1" @click="handleTabCtxAction('closeRight')"><span>关闭右侧</span></button>
           <button class="ctx-item" :disabled="!tabs.some(t => !dirty(t))" @click="handleTabCtxAction('closeSaved')"><span>关闭已保存</span></button>
           <button class="ctx-item" @click="handleTabCtxAction('closeAll')"><span>关闭全部</span></button>
-          <div class="ctx-sep"></div>
-          <button v-if="tabCtxMenu.tab?.preview" class="ctx-item" @click="handleTabCtxAction('pin')"><span>固定标签</span></button>
-          <button class="ctx-item" @click="handleTabCtxAction('copyPath')"><span>复制相对路径</span></button>
-          <button class="ctx-item" @click="handleTabCtxAction('revealTree')"><span>在文件树中定位</span></button>
-          <button v-if="state.canRevealInExplorer" class="ctx-item" @click="handleTabCtxAction('revealExplorer')"><span>在资源管理器中打开</span></button>
+          <template v-if="isFileTab(tabCtxMenu.tab)">
+            <div class="ctx-sep"></div>
+            <button v-if="tabCtxMenu.tab?.preview" class="ctx-item" @click="handleTabCtxAction('pin')"><span>固定标签</span></button>
+            <button class="ctx-item" @click="handleTabCtxAction('copyPath')"><span>复制相对路径</span></button>
+            <button class="ctx-item" @click="handleTabCtxAction('revealTree')"><span>在文件树中定位</span></button>
+            <button v-if="state.canRevealInExplorer" class="ctx-item" @click="handleTabCtxAction('revealExplorer')"><span>在资源管理器中打开</span></button>
+          </template>
         </div>
       </div>
     </Teleport>

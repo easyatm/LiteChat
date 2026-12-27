@@ -108,6 +108,33 @@ CREATE INDEX IF NOT EXISTS idx_conversations_source_updated
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, permission TEXT NOT NULL, created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS project_mcp_servers (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  token TEXT UNIQUE NOT NULL,
+  key_hash TEXT NOT NULL DEFAULT '',
+  key_enc TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_mcp_logs (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  method TEXT NOT NULL,
+  tool_name TEXT NOT NULL DEFAULT '',
+  args_json TEXT NOT NULL DEFAULT '{}',
+  result_text TEXT NOT NULL DEFAULT '',
+  is_error INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'ok',
+  http_status INTEGER NOT NULL DEFAULT 200,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  client_ip TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT '',
+  rpc_id TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_project_mcp_logs_project
+  ON project_mcp_logs(project_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS workspace_nodes (
   id TEXT PRIMARY KEY, space TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL,
   version TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0

@@ -33,12 +33,20 @@ const definitions = [
     description, input_schema_json: JSON.stringify(input), write: !['list', 'search', 'read'].includes(suffix) };
 });
 
+export { definitions as workspaceToolDefinitions };
+
 export function workspaceTools(id) {
   const row = one(`SELECT a.workspace_permission AS permission,p.permission AS cap,c.project_id FROM conversations c
     JOIN agents a ON a.id=c.agent_id LEFT JOIN projects p ON p.id=c.project_id
     WHERE c.id=? AND c.source='web' AND c.read_only=0 AND c.deleted_at IS NULL`, id);
   if (!row) return [];
   const level = Math.min(permissions.indexOf(row.permission), row.project_id ? permissions.indexOf(row.cap) : 2);
+  return definitions.filter(tool => level === 2 || (level === 1 && !tool.write));
+}
+
+export function workspaceToolsForPermission(permission) {
+  const level = permissions.indexOf(permission);
+  if (level <= 0) return [];
   return definitions.filter(tool => level === 2 || (level === 1 && !tool.write));
 }
 
@@ -172,15 +180,13 @@ async function search(space, args, signal) {
   }
 }
 
-function perform(chat, name, args, callId, message, supportsVision) {
-  const space = chat.project_id || chat.id;
+function performInSpace(space, name, args, meta = {}, supportsVision = false) {
   const target = validPath(args.path, name === 'workspace_list');
   const node = target && atPath(space, target);
   if (name === 'workspace_list') {
     if (target && node?.kind !== 'dir') fail('not_found', '目录不存在');
     return browse(space, name, args);
   }
-  const meta = { conversation: chat.id, message, callId, actor: chat.agent_name_snapshot };
   let result;
   if (name === 'workspace_mkdir' || name === 'workspace_write') {
     result = mutate(space, { action: name === 'workspace_mkdir' ? 'mkdir' : 'create', path: target, content: args.content }, meta);
@@ -201,11 +207,30 @@ function perform(chat, name, args, callId, message, supportsVision) {
 export function executeWorkspaceTool(chat, name, args, callId, message, supportsVision = false, signal) {
   try {
     if (!workspaceTools(chat.id).some(tool => tool.tool_name === name)) fail('permission_denied', '文件工具未授权');
-    if (name === 'workspace_search') return search(chat.project_id || chat.id, args, signal);
-    const result = perform(chat, name, args, callId, message, supportsVision);
+    const space = chat.project_id || chat.id;
+    if (name === 'workspace_search') return search(space, args, signal);
+    const meta = { conversation: chat.id, message, callId, actor: chat.agent_name_snapshot };
+    const result = performInSpace(space, name, args, meta, supportsVision);
     if (name === 'workspace_read') return { ...result, isError: false };
     return { text: JSON.stringify({ ok: true, path: args.path, ...result }), isError: false };
   } catch (error) {
     return { text: JSON.stringify({ ok: false, path: args.path, ...(error.issue || { code: 'io_error', message: '文件操作失败' }) }), isError: true };
+  }
+}
+
+/**
+ * 供项目 MCP Server 直接复用内置工作台工具（按项目权限校验，支持读取图片返回 base64）
+ */
+export async function executeSpaceWorkspaceTool(space, permission, name, args = {}, meta = {}, signal) {
+  try {
+    if (!workspaceToolsForPermission(permission).some(tool => tool.tool_name === name)) {
+      fail('permission_denied', '项目权限不允许执行该工具');
+    }
+    if (name === 'workspace_search') return await search(space, args, signal);
+    const result = performInSpace(space, name, args, { actor: meta.actor || 'MCP', ...meta }, true);
+    if (name === 'workspace_read') return { ...result, isError: false };
+    return { text: JSON.stringify({ ok: true, path: args.path, ...result }), isError: false };
+  } catch (error) {
+    return { text: JSON.stringify({ ok: false, path: args?.path, ...(error.issue || { code: 'io_error', message: '文件操作失败' }) }), isError: true };
   }
 }

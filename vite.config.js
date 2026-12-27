@@ -99,6 +99,10 @@ export default defineConfig({
         target: 'http://127.0.0.1:8421',
         changeOrigin: false,
       },
+      '/mcp': {
+        target: 'http://127.0.0.1:8421',
+        changeOrigin: false,
+      },
       '/ws': {
         target: 'ws://127.0.0.1:8421',
         ws: true,

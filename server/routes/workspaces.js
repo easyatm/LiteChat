@@ -8,6 +8,13 @@ import { runTransaction } from '../db.js';
 import { isLocalExplorerAllowed } from '../security/access.js';
 import { isConversationBusy, expirePendingToolCalls } from '../services/chat.js';
 import { deleteDraftFile, getDraftFile, removeConversationWorkspaceDir } from '../services/files.js';
+import {
+  clearProjectMcpLogs,
+  getProjectMcpConfig,
+  getProjectMcpLogDetail,
+  listProjectMcpLogs,
+  updateProjectMcpConfig,
+} from '../services/projectMcp.js';
 import { browse, editText, workspaceTools } from '../services/workspaceTools.js';
 import { all, atPath, byId, changes, checkVersion, copyNode, disk, ensureDirChain, fail, history, importTemplate, isEditableMime, MAX_WORKSPACE_FILE_BYTES, mutate, nodes, one, permissions, publicNode, rollbackBatch, run, snapshot,
   template, templateBytes, uid, uniquePath, validPath, validateBytes } from '../services/workspace.js';
@@ -73,6 +80,50 @@ router.delete('/projects/:id', (req, res) => {
   changes.emit('change', { space: id, action: 'removed' });
   removeConversationWorkspaceDir(id);
   res.json({ ok: true });
+});
+
+// 项目独立 MCP Server 配置与远程调用记录（受网页认证与 CSRF 保护）
+router.get('/projects/:id/mcp', (req, res) => {
+  project(req.params.id);
+  res.setHeader('Cache-Control', 'no-store, private');
+  res.json(getProjectMcpConfig(req.params.id, req));
+});
+
+router.put('/projects/:id/mcp', (req, res) => {
+  project(req.params.id);
+  res.setHeader('Cache-Control', 'no-store, private');
+  try {
+    const updated = updateProjectMcpConfig(req.params.id, req.body || {}, req);
+    res.json(updated);
+  } catch (err) {
+    res.status(err?.status || 400).json({ error: err?.message || '保存 MCP 配置失败' });
+  }
+});
+
+router.get('/projects/:id/mcp/logs', (req, res) => {
+  project(req.params.id);
+  res.setHeader('Cache-Control', 'no-store, private');
+  const logs = listProjectMcpLogs(req.params.id, {
+    limit: req.query.limit,
+    before: req.query.before,
+    tool: typeof req.query.tool === 'string' ? req.query.tool.trim() : '',
+  });
+  res.json({ logs });
+});
+
+router.get('/projects/:id/mcp/logs/:logId', (req, res) => {
+  project(req.params.id);
+  res.setHeader('Cache-Control', 'no-store, private');
+  const detail = getProjectMcpLogDetail(req.params.id, req.params.logId);
+  if (!detail) fail('not_found', '操作记录不存在');
+  res.json(detail);
+});
+
+router.delete('/projects/:id/mcp/logs', (req, res) => {
+  project(req.params.id);
+  res.setHeader('Cache-Control', 'no-store, private');
+  const removed = clearProjectMcpLogs(req.params.id);
+  res.json({ ok: true, removed });
 });
 
 router.get('/settings/agents/:id/template', (req, res) => res.json(template(req.params.id)));

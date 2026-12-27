@@ -19,6 +19,7 @@ import { cleanupExpiredDrafts, migrateAttachments } from './services/files.js';
 import { closeAllSpaceWatchers } from './services/workspaceWatcher.js';
 import { closeUpstreamLogsDb, initUpstreamLogsDb } from './services/upstreamLogs.js';
 import { migrateWorkspaceLayout } from './services/workspace.js';
+import projectMcpRoutes from './routes/projectMcp.js';
 import workspaceRoutes from './routes/workspaces.js';
 import { mcpManager } from './services/mcp.js';
 import { attachWebSocketServer, broadcastWebEvent } from './ws.js';
@@ -39,7 +40,7 @@ export function createLiteChatServer({ dbPath = null, upstreamLogsDbPath = null 
   app.disable('x-powered-by');
 
   app.use(cookieParser());
-  app.use(['/api/files/:id/content', '/api/workspaces', '/api/settings/agents/:id/template'], express.json({ limit: '15mb' }));
+  app.use(['/api/files/:id/content', '/api/workspaces', '/api/settings/agents/:id/template', '/mcp'], express.json({ limit: '15mb' }));
   app.use(express.json({ limit: config.maxJsonBytes }));
   app.use(attachAccessContext);
 
@@ -48,7 +49,7 @@ export function createLiteChatServer({ dbPath = null, upstreamLogsDbPath = null 
     const startAt = Date.now();
     res.on('finish', () => {
       const urlPath = String(req.originalUrl || req.url || '').split('?')[0];
-      const isApi = urlPath.startsWith('/api/');
+      const isApi = urlPath.startsWith('/api/') || urlPath.startsWith('/mcp/');
       const isErr = res.statusCode >= 400;
       const meta = {
         ip: req.accessInfo?.clientIp || 'unknown',
@@ -86,6 +87,9 @@ export function createLiteChatServer({ dbPath = null, upstreamLogsDbPath = null 
     }
     next(err);
   });
+
+  // 项目独立 MCP Server 公开端点（免网页登录、免内网判定、免 CSRF，置于 SPA 回退之前）
+  app.use('/mcp', projectMcpRoutes);
 
   // 业务 API 路由
   app.use('/api/auth', authRoutes);

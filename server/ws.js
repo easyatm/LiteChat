@@ -1,4 +1,5 @@
 import { changes } from './services/workspace.js';
+import { projectMcpEvents } from './services/projectMcp.js';
 import { unwatchSpaceDisk, watchSpaceDisk } from './services/workspaceWatcher.js';
 import { WebSocketServer } from 'ws';
 import { config } from './config.js';
@@ -163,9 +164,19 @@ export function attachWebSocketServer(httpServer) {
     const onChange = payload => {
       if (client.space === payload.space) sendJson(ws, 'workspace.changed', payload);
     };
+    const onMcpLog = payload => {
+      if (client.space === payload.projectId) sendJson(ws, 'project.mcp.log', payload);
+    };
+    const onMcpCleared = payload => {
+      if (client.space === payload.projectId) sendJson(ws, 'project.mcp.cleared', payload);
+    };
     changes.on('change', onChange);
+    projectMcpEvents.on('log', onMcpLog);
+    projectMcpEvents.on('cleared', onMcpCleared);
     ws.once('close', () => {
       changes.off('change', onChange);
+      projectMcpEvents.off('log', onMcpLog);
+      projectMcpEvents.off('cleared', onMcpCleared);
       if (client.space) {
         unwatchSpaceDisk(client.space);
         client.space = '';
