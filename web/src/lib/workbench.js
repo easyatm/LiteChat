@@ -119,6 +119,12 @@ export function useWorkbench() {
   const page = ref('');
   const frame = ref(null);
   const runtimeError = ref('');
+  const previewLogs = ref([]);
+  let previewLogSeq = 0;
+  function clearPreviewLogs() {
+    previewLogs.value = [];
+    runtimeError.value = '';
+  }
   const clipboard = ref(null); // { mode: 'copy' | 'cut', node }
   const isMobile = typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches;
   const layout = reactive({
@@ -129,6 +135,8 @@ export function useWorkbench() {
     assistant: 380,
     timelineOpen: true,
     timelineHeight: 190,
+    consoleOpen: false,
+    consoleHeight: 180,
   });
   const url = computed(() => `/api/workspaces/${space.value}/nodes`);
   const prefix = computed(() => selected.value?.kind === 'dir' && !selected.value.deleted ? selected.value.path + '/' : '');
@@ -177,19 +185,26 @@ export function useWorkbench() {
     return out;
   });
 
-  let refreshId = 0;
+  let refreshEpoch = 0;
+  let refreshPromise = null;
+  let refreshQueued = false;
+  let treeLoadedFor = '';
   let timer;
   let persistTimer;
   let stopped = false;
+  let restoring = false;
+  let restored = false;
 
   function persist() {
-    if (!space.value) return;
+    // 未完成首次恢复前严禁写入，避免刷新页面竞态把已保存状态覆盖为空数组
+    if (!space.value || !restored || restoring) return;
     writeStored(space.value, {
       expanded: [...expanded],
       tabs: tabs.value.map(tab => ({
         id: tab.id,
         path: tab.path,
         preview: Boolean(tab.preview),
+        viewMode: ['edit', 'preview', 'run'].includes(tab.viewMode) ? tab.viewMode : 'edit',
         line: tab.line || 1,
         position: tab.position || { lineNumber: 1, column: 1 },
         dirty: dirty(tab),
@@ -198,12 +213,13 @@ export function useWorkbench() {
         version: tab.version,
       })),
       active: active.value?.id || null,
-      mode: mode.value === 'run' || mode.value === 'diff' ? 'edit' : mode.value,
+      mode: mode.value === 'diff' ? (active.value?.viewMode || 'edit') : mode.value,
       layout: { ...layout },
     });
   }
 
   function schedulePersist() {
+    if (!restored || restoring) return;
     clearTimeout(persistTimer);
     persistTimer = setTimeout(persist, 180);
   }
@@ -212,6 +228,16 @@ export function useWorkbench() {
     page.value = '';
     runtimeError.value = '';
     mode.value = next;
+    if (active.value && ['edit', 'preview', 'run'].includes(next)) {
+      active.value.viewMode = next;
+      schedulePersist();
+    }
+  }
+
+  function defaultViewMode(tab) {
+    if (!tab || image(tab) || binary(tab)) return 'edit';
+    const previewExts = project.value ? ['svg', 'csv', 'json'] : ['md', 'svg', 'csv', 'json'];
+    return previewExts.includes(ext(tab)) ? 'preview' : 'edit';
   }
 
   function focus(tab, preferredMode, switchView = true) {
@@ -223,9 +249,17 @@ export function useWorkbench() {
     active.value = tab || null;
     if (tab) {
       selected.value = tree.value.find(item => item.id === tab.id) || null;
-      const defaultPreview = (project.value ? ['svg', 'csv', 'json'] : ['md', 'svg', 'csv', 'json']).includes(ext(tab));
-      const nextMode = preferredMode || (defaultPreview && !image(tab) && !binary(tab) ? 'preview' : 'edit');
-      display(nextMode);
+      const candidate = preferredMode || tab.viewMode || defaultViewMode(tab);
+      const nextMode = candidate === 'run' && (ext(tab) !== 'html' || dirty(tab)) ? 'edit' : candidate;
+      if (nextMode === 'run') {
+        tab.viewMode = 'run';
+        runPage().catch(err => {
+          display('edit');
+          warn(err);
+        });
+      } else {
+        display(nextMode);
+      }
       if (switchView) layout.view = 'edit';
     } else {
       display('edit');
@@ -287,6 +321,7 @@ export function useWorkbench() {
           base: text,
           binary: isBin,
           preview: wantPreview,
+          viewMode: options.mode || defaultViewMode(node),
           selection: '',
           position: { lineNumber: 1, column: 1 },
         });
@@ -307,53 +342,76 @@ export function useWorkbench() {
     schedulePersist();
   }
 
-  async function refresh() {
-    const request = ++refreshId;
-    if (!space.value) return;
-    const rows = [];
-    let cursor = 0;
+  async function runRefresh(epoch, targetSpace) {
+    let ok = false;
     do {
-      const result = await api(`${url.value}?cursor=${cursor}`);
-      if (request !== refreshId || stopped) return;
-      rows.push(...result.nodes);
-      cursor = result.cursor;
-    } while (cursor);
-    tree.value = rows;
-    selected.value = rows.find(item => item.id === selected.value?.id) || null;
-    for (const tab of tabs.value) {
-      const fresh = rows.find(item => item.id === tab.id);
-      if (!fresh) continue;
-      if (fresh.version === tab.version || tab.saving) continue;
-      const isBin = binary(fresh);
-      const isImg = image(fresh);
-      const wasDeleted = Boolean(tab.deleted);
-      const isNowDeleted = Boolean(fresh.deleted);
-      // 外部删除时不再尝试请求当前版本正文
-      const text = (isBin || isImg || isNowDeleted) ? '' : await textOf(fresh);
-      if (request !== refreshId || stopped || tab.saving) return;
+      refreshQueued = false;
+      if (stopped || epoch !== refreshEpoch || targetSpace !== space.value) return false;
+      const rows = [];
+      let cursor = 0;
+      do {
+        const result = await api(`/api/workspaces/${targetSpace}/nodes?cursor=${cursor}`);
+        if (stopped || epoch !== refreshEpoch || targetSpace !== space.value) return false;
+        rows.push(...result.nodes);
+        cursor = result.cursor;
+      } while (cursor);
+      tree.value = rows;
+      treeLoadedFor = targetSpace;
+      ok = true;
+      selected.value = rows.find(item => item.id === selected.value?.id) || null;
+      for (const tab of tabs.value) {
+        const fresh = rows.find(item => item.id === tab.id);
+        if (!fresh) continue;
+        if (fresh.version === tab.version || tab.saving) continue;
+        const isBin = binary(fresh);
+        const isImg = image(fresh);
+        const wasDeleted = Boolean(tab.deleted);
+        const isNowDeleted = Boolean(fresh.deleted);
+        // 外部删除时不再尝试请求当前版本正文
+        const text = (isBin || isImg || isNowDeleted) ? '' : await textOf(fresh);
+        if (stopped || epoch !== refreshEpoch || targetSpace !== space.value) return false;
+        if (tab.saving) continue;
 
-      if (dirty(tab)) {
-        // 本地有未保存修改：如果外部最新内容与本地完全一致，则自动解除冲突并对齐基线
-        if (!isNowDeleted && !isImg && !isBin && text === tab.text) {
-          Object.assign(tab, fresh, { base: text, text, binary: isBin, deleted: 0, conflict: null });
+        if (dirty(tab)) {
+          // 本地有未保存修改：如果外部最新内容与本地完全一致，则自动解除冲突并对齐基线
+          if (!isNowDeleted && !isImg && !isBin && text === tab.text) {
+            Object.assign(tab, fresh, { base: text, text, binary: isBin, deleted: 0, conflict: null });
+          } else {
+            tab.conflict = { ...fresh, text, deleted: isNowDeleted };
+          }
         } else {
-          tab.conflict = { ...fresh, text, deleted: isNowDeleted };
+          // 本地无未保存修改：自动重新加载最新内容（保持当前模式与光标）
+          const fileName = fresh.path.split('/').pop();
+          Object.assign(tab, fresh, { base: text, text, binary: isBin, deleted: isNowDeleted ? 1 : 0, conflict: null });
+          if (!wasDeleted && isNowDeleted) {
+            showToast(`文件已被外部删除：${fileName}`);
+          } else if (wasDeleted && !isNowDeleted) {
+            showToast(`文件已重新出现并加载：${fileName}`);
+          } else if (tab === active.value) {
+            showToast(`已自动重新加载：${fileName}`);
+          }
         }
-      } else {
-        // 本地无未保存修改：自动重新加载最新内容（保持当前模式与光标）
-        const fileName = fresh.path.split('/').pop();
-        Object.assign(tab, fresh, { base: text, text, binary: isBin, deleted: isNowDeleted ? 1 : 0, conflict: null });
-        if (!wasDeleted && isNowDeleted) {
-          showToast(`文件已被外部删除：${fileName}`);
-        } else if (wasDeleted && !isNowDeleted) {
-          showToast(`文件已重新出现并加载：${fileName}`);
-        } else if (tab === active.value) {
-          showToast(`已自动重新加载：${fileName}`);
-        }
+        if (tab === active.value) await getHistory();
+        schedulePersist();
       }
-      if (tab === active.value) await getHistory();
-      schedulePersist();
+    } while (refreshQueued && !stopped && epoch === refreshEpoch && targetSpace === space.value);
+    return ok;
+  }
+
+  function refresh() {
+    if (!space.value || stopped) return Promise.resolve(false);
+    // 合并并发刷新请求，避免首屏加载时 wsConnected 等事件取消首次 refresh 导致 tree 为空
+    if (refreshPromise) {
+      refreshQueued = true;
+      return refreshPromise;
     }
+    const epoch = ++refreshEpoch;
+    const targetSpace = space.value;
+    const pending = runRefresh(epoch, targetSpace).finally(() => {
+      if (refreshPromise === pending) refreshPromise = null;
+    });
+    refreshPromise = pending;
+    return pending;
   }
 
   async function save(tab) {
@@ -441,6 +499,12 @@ export function useWorkbench() {
     persist();
     const target = state.projects.find(item => item.id === id);
     if (target) return switchProject(target);
+    restored = false;
+    restoring = true;
+    refreshEpoch++;
+    refreshPromise = null;
+    refreshQueued = false;
+    treeLoadedFor = '';
     tabs.value = [];
     tree.value = [];
     focus(null);
@@ -448,8 +512,12 @@ export function useWorkbench() {
     search.value = '';
     space.value = id;
     watchSpace(id);
-    await refresh();
-    await restoreState();
+    try {
+      const loaded = await refresh();
+      if (loaded && !stopped) await restoreState();
+    } finally {
+      if (!restored) restoring = false;
+    }
   }
 
   function reveal(name) {
@@ -692,12 +760,18 @@ export function useWorkbench() {
 
   async function runPage() {
     const tab = active.value;
+    if (!tab) return;
     if (dirty(tab)) throw new Error('请先保存再运行');
-    display('edit');
+    clearPreviewLogs();
+    page.value = '';
+    runtimeError.value = '';
+    mode.value = 'edit';
     const html = await bundlePage(tab, tree.value);
     if (html && active.value === tab && !stopped) {
       page.value = html;
       mode.value = 'run';
+      tab.viewMode = 'run';
+      schedulePersist();
     }
   }
 
@@ -725,53 +799,86 @@ export function useWorkbench() {
   }
 
   async function restoreState() {
+    // 仅在当前空间的目录树确实加载完成后才执行恢复，防止空树覆盖已持久化标签
+    if (treeLoadedFor !== space.value) return;
     const saved = readStored(space.value);
-    if (!saved) return;
-    if (Array.isArray(saved.expanded)) {
-      saved.expanded.forEach(name => expanded.add(name));
+    if (!saved) {
+      restoring = false;
+      restored = true;
+      return;
     }
-    if (Array.isArray(saved.tabs)) {
-      for (const item of saved.tabs) {
-        const savedId = typeof item === 'string' ? item : item?.id;
-        const node = tree.value.find(n => n.id === savedId && !n.deleted);
-        if (!node) continue;
-        const isBin = binary(node);
-        const isImg = image(node);
-        if (typeof item === 'object' && item?.dirty && !isBin && !isImg) {
-          const freshText = await textOf(node);
-          const tab = reactive({
-            ...node,
-            text: item.text ?? freshText,
-            base: item.base ?? freshText,
-            binary: isBin,
-            preview: false,
-            line: item.line || 1,
-            selection: '',
-            position: item.position || { lineNumber: 1, column: 1 },
-            conflict: item.version && item.version !== node.version ? { ...node, text: freshText } : null,
-          });
-          tabs.value.push(tab);
-        } else {
-          await open(node, undefined, item?.line, { preview: Boolean(item?.preview), switchView: false });
-          const opened = tabs.value.find(t => t.id === node.id);
-          if (opened && item?.position) opened.position = item.position;
+    restoring = true;
+    try {
+      if (Array.isArray(saved.expanded)) {
+        saved.expanded.forEach(name => expanded.add(name));
+      }
+      if (Array.isArray(saved.tabs)) {
+        for (const item of saved.tabs) {
+          const savedId = typeof item === 'string' ? item : item?.id;
+          const node = tree.value.find(n => n.id === savedId && !n.deleted);
+          if (!node) continue;
+          try {
+            const isBin = binary(node);
+            const isImg = image(node);
+            const savedTabMode = typeof item === 'object' && ['edit', 'preview', 'run'].includes(item?.viewMode)
+              ? item.viewMode
+              : defaultViewMode(node);
+            if (typeof item === 'object' && item?.dirty && !isBin && !isImg) {
+              const freshText = await textOf(node);
+              const tab = reactive({
+                ...node,
+                text: item.text ?? freshText,
+                base: item.base ?? freshText,
+                binary: isBin,
+                preview: false,
+                viewMode: savedTabMode === 'run' ? 'edit' : savedTabMode,
+                line: item.line || 1,
+                selection: '',
+                position: item.position || { lineNumber: 1, column: 1 },
+                conflict: item.version && item.version !== node.version ? { ...node, text: freshText } : null,
+              });
+              tabs.value.push(tab);
+            } else {
+              const text = (isBin || isImg) ? '' : await textOf(node);
+              const tab = reactive({
+                ...node,
+                text,
+                base: text,
+                binary: isBin,
+                preview: Boolean(item?.preview),
+                viewMode: savedTabMode,
+                line: item?.line || 1,
+                selection: '',
+                position: item?.position || { lineNumber: 1, column: 1 },
+              });
+              tabs.value.push(tab);
+            }
+          } catch {
+            // 单个文件读取失败不中断其余标签与视图恢复
+          }
         }
       }
-    }
-    const targetTab = tabs.value.find(tab => tab.id === saved.active) || tabs.value.at(-1) || null;
-    if (saved.layout) {
-      Object.assign(layout, saved.layout);
-      // 移动端进入项目时默认显示聊天，除非用户已明确处于其它有效视图
-      if (project.value && isMobile && !['ai', 'files', 'edit'].includes(layout.view)) {
+      const targetTab = tabs.value.find(tab => tab.id === saved.active) || tabs.value.at(-1) || null;
+      if (saved.layout) {
+        Object.assign(layout, saved.layout);
+        // 移动端进入项目时默认显示聊天，除非用户已明确处于其它有效视图
+        if (project.value && isMobile && !['ai', 'files', 'edit'].includes(layout.view)) {
+          layout.view = 'ai';
+        }
+        if (!project.value && layout.view === 'ai') {
+          layout.view = 'files';
+        }
+      } else if (project.value && isMobile) {
         layout.view = 'ai';
       }
-      if (!project.value && layout.view === 'ai') {
-        layout.view = 'files';
-      }
-    } else if (project.value && isMobile) {
-      layout.view = 'ai';
+      const desiredMode = targetTab?.viewMode || saved.mode;
+      restoring = false;
+      restored = true;
+      focus(targetTab, desiredMode, false);
+    } finally {
+      restoring = false;
+      restored = true;
     }
-    focus(targetTab, saved.mode, false);
   }
 
   function flushPersist() {
@@ -780,8 +887,25 @@ export function useWorkbench() {
   }
 
   function receive(event) {
-    if (event.source === frame.value?.contentWindow && typeof event.data?.previewError === 'string') {
-      runtimeError.value = event.data.previewError.slice(0, 500);
+    if (event.source !== frame.value?.contentWindow) return;
+    const data = event.data;
+    if (data?.previewLog && typeof data.previewLog.text === 'string') {
+      const level = ['error', 'warn', 'info', 'log'].includes(data.previewLog.level) ? data.previewLog.level : 'log';
+      const entry = {
+        id: ++previewLogSeq,
+        level,
+        text: data.previewLog.text.slice(0, 4000),
+        time: Number(data.previewLog.time) || Date.now(),
+      };
+      previewLogs.value.push(entry);
+      if (previewLogs.value.length > 500) previewLogs.value.splice(0, previewLogs.value.length - 500);
+      if (level === 'error') runtimeError.value = entry.text.slice(0, 500);
+      return;
+    }
+    if (typeof data?.previewError === 'string') {
+      const text = data.previewError.slice(0, 500);
+      runtimeError.value = text;
+      previewLogs.value.push({ id: ++previewLogSeq, level: 'error', text, time: Date.now() });
     }
   }
 
@@ -803,9 +927,9 @@ export function useWorkbench() {
     timer = setTimeout(() => refresh().catch(warn), 100);
     if (page.value) showToast('文件已变化，请重新运行');
   });
-  watch(() => state.wsConnected, online => { if (online) refresh().catch(warn); });
-  // 当用户在预览标签里输入内容时，自动将其固定为正式打开的标签
-  watch(() => tabs.value.map(tab => `${tab.id}:${tab.text === tab.base ? 0 : 1}:${tab.preview ? 1 : 0}`), () => {
+  watch(() => state.wsConnected, online => { if (online && restored) refresh().catch(warn); });
+  // 监听标签内容、斜体预览态与视图模式变化（确保持续编辑与切换模式都能实时持久化）
+  watch(() => tabs.value.map(tab => [tab.id, tab.preview, tab.viewMode, tab.text]), () => {
     for (const tab of tabs.value) {
       if (tab.preview && dirty(tab)) tab.preview = false;
       // 若用户手动修改使本地内容与外部版本完全一致，自动清除冲突提示
@@ -817,13 +941,13 @@ export function useWorkbench() {
     schedulePersist();
   });
   watch(() => [...expanded], schedulePersist);
-  watch(() => [layout.left, layout.right, layout.view, layout.explorer, layout.assistant, layout.timelineOpen, layout.timelineHeight], schedulePersist);
+  watch(() => [layout.left, layout.right, layout.view, layout.explorer, layout.assistant, layout.timelineOpen, layout.timelineHeight, layout.consoleOpen, layout.consoleHeight], schedulePersist);
   watch(() => state.activeChatId, id => {
     if (project.value) localStorage.setItem(`litechat_chat:${space.value}`, id);
   });
 
   function onWindowFocus() {
-    if (document.visibilityState === 'visible' && space.value) {
+    if (document.visibilityState === 'visible' && space.value && restored) {
       refresh().catch(warn);
     }
   }
@@ -838,8 +962,8 @@ export function useWorkbench() {
       if (!project.value) spaces.value = (await api('/api/workspaces')).spaces;
       if (!space.value || stopped) return;
       watchSpace(space.value);
-      await refresh();
-      await restoreState();
+      const loaded = await refresh();
+      if (loaded && !stopped) await restoreState();
       if (state.fileRequest) await requestFile();
     } catch (error) {
       warn(error);
@@ -860,7 +984,7 @@ export function useWorkbench() {
   });
 
   return {
-    project, spaces, space, current, readonly, tree, tabs, active, selected, expanded, search, trash, timeline, diff, mode, page, frame, runtimeError, clipboard, layout, prefix, visible,
+    project, spaces, space, current, readonly, tree, tabs, active, selected, expanded, search, trash, timeline, diff, mode, page, frame, runtimeError, previewLogs, clearPreviewLogs, clipboard, layout, prefix, visible,
     display, focus, pinTab, getHistory, open, refresh, save, closeTab, closeTabs, revealInExplorer, revealInTree, leave, choose, create, uploadFile, uploadBatch, copyNodeTo, modify, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
   };
 }

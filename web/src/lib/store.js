@@ -229,7 +229,8 @@ export function buildCurrentHash() {
 }
 
 export function syncHash(replace = true) {
-  if (!state.authenticated) return;
+  // 初始化完成前禁止改写 URL Hash，防止刷新时覆盖原项目路由
+  if (!state.authenticated || !state.initialized) return;
   const next = buildCurrentHash();
   if (location.hash === next) return;
   syncingHash = true;
@@ -541,6 +542,7 @@ export async function bootstrapApp() {
     showToast(err.message || '连接服务失败');
   } finally {
     state.initialized = true;
+    if (state.authenticated) syncHash(true);
   }
 }
 

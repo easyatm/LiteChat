@@ -25,9 +25,33 @@ import PathInput from './PathInput.vue';
 import './workspace.css';
 
 const {
-  project, spaces, space, current, readonly, tree, tabs, active, selected, expanded, search, trash, timeline, diff, mode, page, frame, runtimeError, clipboard, layout, prefix, visible,
+  project, spaces, space, current, readonly, tree, tabs, active, selected, expanded, search, trash, timeline, diff, mode, page, frame, runtimeError, previewLogs, clearPreviewLogs, clipboard, layout, prefix, visible,
   display, focus, pinTab, getHistory, open, refresh, save, closeTab, closeTabs, revealInExplorer, revealInTree, leave, choose, create, uploadBatch, modify, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
 } = useWorkbench();
+
+const editorPaneEl = ref(null);
+const consoleFilter = ref('all'); // all | error | warn | log
+const consoleCounts = computed(() => {
+  let error = 0;
+  let warnCount = 0;
+  let log = 0;
+  for (const item of previewLogs.value) {
+    if (item.level === 'error') error++;
+    else if (item.level === 'warn') warnCount++;
+    else log++;
+  }
+  return { total: previewLogs.value.length, error, warn: warnCount, log };
+});
+const filteredPreviewLogs = computed(() => {
+  if (consoleFilter.value === 'all') return previewLogs.value;
+  if (consoleFilter.value === 'log') return previewLogs.value.filter(item => item.level === 'log' || item.level === 'info');
+  return previewLogs.value.filter(item => item.level === consoleFilter.value);
+});
+function formatLogClock(ts) {
+  const d = new Date(ts);
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
 
 const picker = ref(null);
 const explorerEl = ref(null);
@@ -209,6 +233,11 @@ function resize(event, side) {
       if (!box) return;
       const next = Math.round(box.bottom - move.clientY);
       layout.timelineHeight = Math.max(80, Math.min(Math.round(box.height * 0.72), next));
+    } else if (side === 'console') {
+      const box = editorPaneEl.value?.getBoundingClientRect();
+      if (!box) return;
+      const next = Math.round(box.bottom - move.clientY);
+      layout.consoleHeight = Math.max(80, Math.min(Math.round(box.height * 0.65), next));
     }
   };
   handle.onlostpointercapture = () => { handle.onpointermove = null; };
@@ -1004,7 +1033,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="editor-pane">
+        <div ref="editorPaneEl" class="editor-pane">
           <template v-for="tab in tabs" :key="tab.id">
             <CodeEditor
               v-if="!image(tab) && !binary(tab)"
@@ -1075,7 +1104,6 @@ onBeforeUnmount(() => {
               <pre v-else>{{ rendered.text || active.text }}</pre>
             </div>
             <template v-else-if="mode === 'run'">
-              <p class="error" v-if="runtimeError">{{ runtimeError }}</p>
               <iframe
                 ref="frame"
                 sandbox="allow-scripts allow-forms allow-popups allow-downloads allow-modals allow-presentation allow-pointer-lock"
@@ -1083,6 +1111,47 @@ onBeforeUnmount(() => {
                 :srcdoc="page"
                 title="运行预览"
               ></iframe>
+              <div
+                class="preview-console"
+                :class="{ 'is-collapsed': !layout.consoleOpen }"
+                :style="layout.consoleOpen ? { height: layout.consoleHeight + 'px' } : undefined"
+              >
+                <div v-if="layout.consoleOpen" class="console-grip" @pointerdown="resize($event, 'console')"></div>
+                <div class="console-head">
+                  <button
+                    type="button"
+                    class="console-toggle"
+                    :aria-expanded="layout.consoleOpen"
+                    @click="layout.consoleOpen = !layout.consoleOpen"
+                  >
+                    <Icon :name="layout.consoleOpen ? 'chev' : 'right'" :size="13" />
+                    <b>输出</b>
+                    <span v-if="consoleCounts.error" class="console-badge is-error">{{ consoleCounts.error }} 错误</span>
+                    <span v-if="consoleCounts.warn" class="console-badge is-warn">{{ consoleCounts.warn }} 警告</span>
+                    <span v-if="!consoleCounts.error && !consoleCounts.warn && consoleCounts.log" class="console-badge">{{ consoleCounts.log }} 日志</span>
+                  </button>
+                  <div v-if="layout.consoleOpen" class="console-tools">
+                    <button type="button" class="console-filter" :class="{ active: consoleFilter === 'all' }" @click="consoleFilter = 'all'">全部 {{ consoleCounts.total }}</button>
+                    <button type="button" class="console-filter" :class="{ active: consoleFilter === 'error' }" @click="consoleFilter = 'error'">错误 {{ consoleCounts.error }}</button>
+                    <button type="button" class="console-filter" :class="{ active: consoleFilter === 'warn' }" @click="consoleFilter = 'warn'">警告 {{ consoleCounts.warn }}</button>
+                    <button type="button" class="console-filter" :class="{ active: consoleFilter === 'log' }" @click="consoleFilter = 'log'">日志 {{ consoleCounts.log }}</button>
+                    <button type="button" class="ico" title="清空输出" aria-label="清空输出" :disabled="!previewLogs.length" @click="clearPreviewLogs"><Icon name="trash" :size="13" /></button>
+                  </div>
+                </div>
+                <div v-if="layout.consoleOpen" class="console-scroll">
+                  <div
+                    v-for="item in filteredPreviewLogs"
+                    :key="item.id"
+                    class="console-row"
+                    :class="`is-${item.level}`"
+                  >
+                    <span class="console-time">{{ formatLogClock(item.time) }}</span>
+                    <span class="console-level">{{ item.level === 'error' ? '错误' : item.level === 'warn' ? '警告' : item.level === 'info' ? '信息' : '日志' }}</span>
+                    <pre class="console-text">{{ item.text }}</pre>
+                  </div>
+                  <p v-if="!filteredPreviewLogs.length" class="console-empty">暂无输出</p>
+                </div>
+              </div>
             </template>
           </template>
 
