@@ -12,6 +12,7 @@ import { createConversation, handleWebChatSend, handleWebToolConfirm } from '../
 import { archiveDraftsToConversation, migrateAttachments, saveDraftUpload } from '../server/services/files.js';
 import { atPath, byId, copyNode, disk, findSpaceDirs, formatWorkspacePrefix, history, historyDir, migrateWorkspaceLayout, mutate, nodes, one, run, snapshot, spaceDirName, uniquePath } from '../server/services/workspace.js';
 import { markInternalWrite, syncDiskPath } from '../server/services/workspaceWatcher.js';
+import { mcpManager } from '../server/services/mcp.js';
 import { editText, executeWorkspaceTool, workspaceTools } from '../server/services/workspaceTools.js';
 import { projectPath } from '../web/src/lib/preview.js';
 
@@ -78,19 +79,20 @@ test('共享项目：模板、工具授权与确认、版本竞争、旧附件�
   config.masterKeyPath = path.join(temp, 'master');
   const server = createLiteChatServer({ dbPath: ':memory:' });
   const calls = [];
+  let readPath = 'src/app.js';
+  let searching = false;
   const upstream = http.createServer(async (req, res) => {
     const parts = [];
     for await (const chunk of req) parts.push(chunk);
     const body = JSON.parse(Buffer.concat(parts));
     calls.push(body);
     const outputs = body.input.filter(item => item.type === 'function_call_output');
-    const name = outputs.length ? 'workspace_edit' : 'workspace_read';
-    const args = { path: 'src/app.js' };
-    if (outputs.length) {
-      args.expectedVersion = JSON.parse(outputs[0].output).version;
+    const name = searching ? 'workspace_search' : outputs.length ? 'workspace_edit' : 'workspace_read';
+    const args = searching ? { query:'WORLD' } : { path: readPath };
+    if (outputs.length && !searching) {
       args.edits = [{ oldText: 'hello', newText: 'world' }];
     }
-    const item = outputs.length >= 2 ? { type:'message', role:'assistant', content:[{ type:'output_text', text:'done' }] }
+    const item = outputs.length >= (searching || readPath.endsWith('.png') ? 1 : 2) ? { type:'message', role:'assistant', content:[{ type:'output_text', text:'done' }] }
       : { type:'function_call', name, call_id:`call_${calls.length}`, arguments:JSON.stringify(args) };
     res.writeHead(200, { 'Content-Type':'application/json' });
     res.end(JSON.stringify({ id:`resp_${calls.length}`, status:'completed', output:[item] }));
@@ -124,14 +126,18 @@ test('共享项目：模板、工具授权与确认、版本竞争、旧附件�
   assert.equal((await request(`chats?project_id=${space}`)).chats.length,2);
   assert.equal((await request('chats')).chats.length,0);
   const file = atPath(space,'src/app.js');
-  const read = JSON.parse(executeWorkspaceTool(second,'workspace_read',{ path:file.path }).text);
-  assert.deepEqual(read.lines.map(row => row.text),['hello','','']);
-  assert.equal(read.lines[0].line,1);
-  assert.equal(read.eol,'CRLF');
+  const read = executeWorkspaceTool(second,'workspace_read',{ path:file.path }).text;
+  assert.equal(read,'File: src/app.js\nLines: 1-3 of 3\n\n1|hello\n2|\n3|');
+  const hit = (await request(`workspaces/${space}/search?q=hello`)).items[0];
+  assert.equal(hit.nodeId,file.id);
+  assert.equal(hit.version,file.version);
+  const nameHit = (await request(`workspaces/${space}/search?q=app.js`)).items[0];
+  assert.equal(nameHit.match, 'name');
+  assert.equal(nameHit.nodeId, file.id);
   assert.equal(executeWorkspaceTool(second,'workspace_read',{ path:'../file' }).isError,true);
-  assert.equal(workspaceTools(first.id).length,9);
+  assert.equal(workspaceTools(first.id).length,8);
   await handleWebChatSend({ conversationId:first.id,text:'edit',emit:()=>{} });
-  assert.equal(calls[0].tools.length,9);
+  assert.equal(calls[0].tools.length,8);
   // manual 模式下先确认 workspace_read，再确认 workspace_edit
   const readPending1 = one(`SELECT * FROM tool_calls WHERE state='pending'`);
   assert.equal(readPending1?.tool_name,'workspace_read');
@@ -143,7 +149,7 @@ test('共享项目：模板、工具授权与确认、版本竞争、旧附件�
   const next = await request(`files/${file.id}/content`,'PUT',save);
   await request(`files/${file.id}/content`,'PUT',save,409);
   await handleWebToolConfirm({ conversationId:first.id, toolCallId:pending.id, approve:true, emit:()=>{} });
-  assert.equal(JSON.parse(one('SELECT result_text FROM tool_calls WHERE id=?',pending.id).result_text).code,'version_conflict');
+  assert.equal(JSON.parse(one('SELECT result_text FROM tool_calls WHERE id=?',pending.id).result_text).code,'text_not_found');
   assert.equal(fs.readFileSync(snapshot(next).filePath,'utf8'),save.content);
   const restored = await request(`files/${file.id}/revert`,'POST',{ expectedVersion:next.version,sourceVersion:file.version });
   assert.notEqual(restored.version,file.version);
@@ -163,9 +169,45 @@ test('共享项目：模板、工具授权与确认、版本竞争、旧附件�
   await handleWebChatSend({ conversationId:third.id, text:'auto-edit', emit:()=>{} });
   assert.equal(one(`SELECT * FROM tool_calls WHERE state='pending'`), undefined);
   assert.equal(fs.readFileSync(snapshot(byId(file.id)).filePath,'utf8'),'world\r\n\r\n');
+  readPath = 'logo.png';
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  mutate(space, { action:'create', path:readPath, bytes:Buffer.from(png,'base64') });
+  const omitted = executeWorkspaceTool(third,'workspace_read',{ path:readPath });
+  assert.match(omitted.text,/Image omitted/);
+  assert.equal(omitted.imageUrl,undefined);
+  const lastOutput = () => calls.at(-1).input.find(item => item.type === 'function_call_output').output;
+  for (const policy of ['auto', 'manual']) {
+    run(`UPDATE models SET supports_vision=1 WHERE id='m'`);
+    run(`UPDATE agents SET web_policy=? WHERE id='a'`,policy);
+    const imageChat = chat();
+    await handleWebChatSend({ conversationId:imageChat.id,text:'image',emit:()=>{} });
+    if (policy === 'manual') {
+      const call = one(`SELECT id FROM tool_calls WHERE conversation_id=? AND state='pending'`,imageChat.id);
+      await handleWebToolConfirm({ conversationId:imageChat.id,toolCallId:call.id,approve:true,emit:()=>{} });
+    }
+    const result = one('SELECT result_text FROM tool_calls WHERE conversation_id=?',imageChat.id).result_text;
+    assert.match(result,/Type: image\/png/);
+    assert.doesNotMatch(result,/base64/);
+    assert.deepEqual(lastOutput(),[{ type:'input_text',text:result },{ type:'input_image',image_url:`data:image/png;base64,${png}` }]);
+    run(`UPDATE models SET supports_vision=0 WHERE id='m'`);
+    await handleWebChatSend({ conversationId:imageChat.id,text:'continue',emit:()=>{} });
+    assert.match(lastOutput(),/Image omitted/);
+    assert.doesNotMatch(JSON.stringify(calls.at(-1).input),/base64/);
+  }
   await request(`projects/${space}`,'PATCH',{ permission:'read' });
-  assert.equal(workspaceTools(first.id).length,4);
+  assert.equal(workspaceTools(first.id).length,3);
   assert.equal(executeWorkspaceTool(first,'workspace_mkdir',{ path:'bad' }).isError,true);
+  searching = true;
+  for (const policy of ['auto', 'manual']) {
+    run(`UPDATE agents SET web_policy=? WHERE id='a'`,policy);
+    const searchChat = chat();
+    await handleWebChatSend({ conversationId:searchChat.id,text:'search',emit:()=>{} });
+    if (policy === 'manual') {
+      const call = one(`SELECT id FROM tool_calls WHERE conversation_id=? AND state='pending'`,searchChat.id);
+      await handleWebToolConfirm({ conversationId:searchChat.id, toolCallId:call.id, approve:true, emit:()=>{} });
+    }
+    assert.equal(lastOutput(), '1 match in 1 file\n\nsrc/app.js\n1|world');
+  }
   const other = createConversation({ source:'web',agent,providerId:'p',modelId:'demo',title:'独立' });
   assert.equal(findSpaceDirs(other.id).length, 0);
   assert.throws(()=>archiveDraftsToConversation({ conversationId:other.id, draftIds:[], references:[file] }),/引用/);
@@ -279,6 +321,71 @@ test('工作台扩展能力：纯 UUID、任意文件类型、数字递增重命
   const siriChat = createConversation({ source: 'siri', agent, providerId: 'p', modelId: 'd', title: 'Siri' });
   assert.match(webChat.id, UUID_RE);
   assert.match(siriChat.id, UUID_RE);
+
+  const invoke = (name, args) => executeWorkspaceTool(webChat, `workspace_${name}`, args).text;
+  const tool = (name, args) => JSON.parse(invoke(name, args));
+  const target = { path:'test.txt' };
+  const edit = (oldText, newText) => tool('edit', { ...target, edits:[{ oldText, newText }] });
+  const tools = workspaceTools(webChat.id);
+  assert.deepEqual(tools.map(item => item.tool_name), ['workspace_list','workspace_search','workspace_read','workspace_mkdir','workspace_write','workspace_edit','workspace_move','workspace_delete']);
+  assert.doesNotMatch(JSON.stringify(tools), /version|lineCount/i);
+  assert.deepEqual(tool('write', { ...target, content:'' }), { ok:true, ...target, action:'create' });
+  assert.equal(invoke('read',target),'File: test.txt\n[Empty file]');
+  assert.equal(edit('', 'first\nsecond').ok,true);
+  assert.equal(edit('', 'overwrite').ok,false);
+  assert.equal(tool('write', { ...target, content:'overwrite' }).code,'already_exists');
+  assert.equal(invoke('read',{ ...target, endLine:1 }),'File: test.txt\nLines: 1-1 of 2\n\n1|first\n\n[More content available. Next startLine: 2]');
+  assert.equal(tool('read',{ ...target, startLine:2, endLine:1 }).code,'invalid_range');
+  const current = atPath(webChat.id,target.path);
+  mutate(webChat.id,{ action:'save', id:current.id, expectedVersion:current.version, content:'first\nuser' });
+  assert.equal(edit('first','new').ok,true);
+  assert.equal(edit('new','final').ok,true);
+  assert.equal(edit('new','invalid').code,'text_not_found');
+  assert.equal(invoke('read',target),'File: test.txt\nLines: 1-2 of 2\n\n1|final\n2|user');
+  assert.doesNotMatch(invoke('list',{ path:'' }),/nodeId|version/i);
+  const search = args => executeWorkspaceTool(webChat, 'workspace_search', args);
+  assert.equal((await search({ query:'FINAL' })).text, '1 match in 1 file\n\ntest.txt\n1|final');
+  fs.writeFileSync(disk(webChat.id,'local.txt'),'local');
+  assert.equal(tool('write',{ path:'local.txt',content:'overwrite' }).code,'already_exists');
+  assert.equal(tool('move',{ ...target,targetPath:'local.txt' }).code,'already_exists');
+  assert.equal(tool('move',{ ...target,targetPath:'new.txt' }).path,'new.txt');
+  assert.equal(tool('delete',{ path:'new.txt' }).ok,true);
+  assert.equal(tool('read',{ path:'new.txt' }).code,'not_found');
+  const large = { path:'large.txt' };
+  tool('write',{ ...large,content:'row\n'.repeat(500) });
+  assert.match(invoke('read',large),/Next startLine: 201/);
+  assert.match(invoke('read',{ ...large,endLine:999 }),/Next startLine: 501/);
+  assert.equal(invoke('read',{ ...large,startLine:501 }),'File: large.txt\nLines: 501-501 of 501\n\n501|');
+  mutate(webChat.id,{ action:'create', path:'doc.pdf', bytes:Buffer.from('%PDF-1.4') });
+  assert.equal(invoke('read',{ path:'doc.pdf' }),'File: doc.pdf\nType: application/pdf\nSize: 8 bytes\n[Binary file. Content reading is not supported.]');
+
+  await context.test('正文搜索仅扫活跃文本，按文件分组，区分字面量与正则并支持 Glob', async () => {
+    const schema = tools.find(item => item.tool_name === 'workspace_search').input_schema_json;
+    assert.ok(mcpManager.validateArgs(schema, { query:'a.b' }).ok);
+    for (const args of [{ query:'' }, { query:'a', path:'' }, { query:'a', cursor:0 }, { query:'a', maxResults:201 }]) {
+      assert.equal(mcpManager.validateArgs(schema, args).ok, false);
+    }
+    tool('mkdir', { path:'src' });
+    tool('write', { path:'src/demo.js', content:'one\r\nA.B a.b\r\n  axb' });
+    tool('write', { path:'other.txt', content:'a.b' });
+    assert.equal((await search({ query:'a.b' })).text, '2 matches in 2 files\n\nsrc/demo.js\n2|A.B a.b\n\nother.txt\n1|a.b');
+    for (const includePattern of ['src/**', '**/*.js', 'src/demo.js']) {
+      const result = await search({ query:'a.b|^one$', isRegexp:true, includePattern, maxResults:3 });
+      assert.equal(result.text, '3 matches in 1 file\n\nsrc/demo.js\n1|one\n2|A.B a.b\n3|  axb');
+    }
+    assert.equal((await search({ query:'demo|final|local|PDF', isRegexp:true })).text, 'No matches found.');
+    assert.equal((await search({ query:'[', isRegexp:true })).isError, true);
+    assert.equal((await search({ query:'a', includePattern:'../**' })).isError, true);
+    const limited = await search({ query:'row', maxResults:2 });
+    assert.match(limited.text, /^2 matches in 1 file\n\nlarge.txt\n1\|row\n2\|row\n\n\[Results truncated/);
+    assert.match((await search({ query:'row' })).text, /\n50\|row\n\n\[Results truncated/);
+    tool('write', { path:'wide.txt', content: `${'长'.repeat(800)}命中\n`.repeat(40) });
+    const wide = await search({ query:'命中' });
+    assert.match(wide.text, /\n1\|…长+命中\n/);
+    assert.match(wide.text, /Results truncated/);
+    assert.ok(Buffer.byteLength(wide.text) <= 32768);
+    assert.equal((await search({ query:'a.b', path:'src' })).isError, true);
+  });
 
   // 支持创建任意扩展名、无扩展名、空文件及二进制文件
   mutate(proj.id, { action: 'create', path: 'script.py', content: 'print(1)\n' });

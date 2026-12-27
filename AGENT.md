@@ -26,7 +26,9 @@ LiteChat 是个人自用的单账号 AI 对话应用（Vue 3 + Vite 网页/PWA�
 - `server/services/usage.js`：回复 Token 用量按上游请求唯一标识去重汇总，口径为净输入（扣除缓存）、净输出（扣除思考）、缓存、思考；缺失或异常项及其依赖差值返回 `null`。
 - `server/services/files.js`：草稿暂存 `data/drafts/`、附件与产物归档、旧附件原位迁移、消息版本引用和目录清理。`workspace_files` 是消息附件引用，不能用它决定共享文件生命周期。
 - `server/services/workspace.js`、`server/services/workspaceWatcher.js`：项目以项目 ID（纯 UUID）、独立会话以会话 ID（纯 UUID）为唯一空间标识；`workspaceWatcher.js` 在客户端通过 `workspace.watch` 订阅期间引用计数式启用 `fs.watch({ recursive: true })` 实时监视磁盘变化，将外部编辑器对文件的增/删/改（`external_create`/`external_save`/`external_delete`/`external_mkdir`）同步入库并触发 WebSocket 广播，同时通过 `markInternalWrite` 与内容 SHA-256 摘要比对抑制自身写入回声。磁盘目录名为 `<YYYY-MM-DD.HHmmss-空间ID>`（使用项目或会话创建时间，独立会话仅在实际写入文件时创建目录）。`data/workspaces/<目录名>/` 内仅保留当前活跃的真实目录与文件结构（不存放 `blob_*`）；历史版本与回收站副本存放在同级 `workspace_history/<空间ID>/`。`workspace_nodes` 和 `workspace_versions` 持有逻辑路径、版本与时间线，`nodes` 按同级目录优先、自然排序返回层级顺序。`validateBytes` 对工作台文件取消扩展名白名单限制（支持任意类型文本/空文件/二进制，单文件上限 50 MB，总空间上限 512 MB），`uniquePath` 在重名时按 ` (2)`、` (3)` 数字递增自动重命名；`mutate` 支持原子回滚及可选 `recursive` 删除/还原非空文件夹，`copyNode` 支持复制文件与非空文件夹，`ensureDirChain` 自动创建拖拽目录链。`migrateWorkspaceLayout` 负责启动迁移旧版目录、`blob_*` 文件与空聊天目录。
-- `server/services/workspaceTools.js`：九个 `workspace_` 内置工具，按实时会话归属、助手和项目权限交集授权；分行读取、精确替换、冲突返回与历史查询；读取/检索/编辑自动跳过二进制文件。`server/services/chat.js` 负责接入 Responses 与一次性确认，不通过外部 MCP 执行。
+- `server/services/workspaceTools.js`：八个 `workspace_` 内置工具，按实时会话归属、助手和项目权限交集授权。只读开放列表、搜索、读取；读写增加建目录、新建文件、精确编辑、移动、删除。`read` 以 `startLine`、`endLine` 指定闭区间，返回带 `行号|` 的纯文本；`write` 只新建，`edit` 在当前正文上唯一匹配并整批替换。网页工作台的 `browse` 保留名称和正文搜索、游标分页与定位字段，和 AI 正文搜索分开。
+- `server/services/workspaceSearch.js`：`workspace_search(query, isRegexp?, includePattern?, maxResults?)` 的独立工作线程。只在当前空间已登记的活跃文本文件中逐行搜索，忽略大小写；相对路径 Glob 只过滤候选文件。按文件分组返回 `行号|正文`，默认 50 行、最多 200 行，正文限制 32 KiB，超限提示截断。自动和手动确认均需等待搜索结果，支持停止和 10 秒超时。
+- `server/services/chat.js`：内置工具直接接入 Responses 自动执行和一次性确认。`workspace_read` 对视觉模型以 `input_text` 和 `input_image` 回传校验通过的图片，卡片只保存文字摘要；非视觉模型回放时省略工具图片。其他二进制只返回文件信息及说明。
 - `server/routes/workspaces.js`：网页项目、文件树、正文检索、助手模板、内容保存、差异预览、时间线、还原、`POST /workspaces/:space/upload`（直传任意类型文件并支持相对路径与重名递增）、`POST /workspaces/:space/copy`（复制文件与非空文件夹）及 `POST /workspaces/:space/reveal`（调用 `explorer.exe` 前再次严格校验 `isLocalExplorerAllowed`，仅 Windows 本机环回/网卡 IP 可用）接口；`GET /api/workspaces` 默认仅返回包含活跃文件的空间。`server/ws.js` 处理 `workspace.watch` 和 `workspace.changed`，只推送订阅空间的变更信息。删除项目聊天不得清理项目节点或目录。
 - `server/services/upstream.js`：OpenAI Responses API 适配器（`GET /models`、`POST /responses` 流式 SSE 与 JSON 解析、终态 `usage` 提取、错误脱敏、中止与超时），并将每次请求的完整原始请求/响应与流式汇总写入独立日志库。
 - `server/services/upstreamLogs.js`：上游 AI 访问明细独立 SQLite 数据库（`data/upstream_logs.sqlite`，WAL 模式），按配置保留条数（`upstream_log_max_count`，默认 200，范围 0~5000，0 表示关闭）自动裁剪；请求发起即通过 `createPendingUpstreamLog` 写入 `pending` 状态记录并在响应头到达/终态时经 `updateUpstreamLog` 更新（重启遗留 `pending` 自动标记为 `aborted`），保留原始请求头（含 `Authorization`）、原始请求体（含图片 base64）、响应头、原始响应体/SSE 及流式结构化汇总。
@@ -58,7 +60,7 @@ LiteChat 是个人自用的单账号 AI 对话应用（Vue 3 + Vite 网页/PWA�
 
 - `tests/access-auth.test.js`：来源判定、代理头兜底、Origin 校验、密码慢哈希、密钥加密、登录与 Token 独立限流。
 - `tests/url-usage-files.test.js`：上游路径规则、Token 用量口径、图片魔数与 UTF-8 校验、工作目录隔离与同名附件不覆盖。
-- `tests/workspace.test.js`：临时空间和模拟 Responses 上游验证项目共享、模板、工具权限、原子编辑、过期确认、迁移和删除边界。
+- `tests/workspace.test.js`：临时空间和模拟 Responses 上游验证项目共享、模板、工具权限、正文搜索与 Glob 过滤、纯文本分页、图片回传与降级、新建防覆盖、精确编辑、确认、迁移和删除边界。
 - `tests/chat-mcp-siri.test.js`：工具卡片格式化与顺序、模拟上游 Responses API 与 MCP HTTP 服务的端到端测试（流式输出与历史回放、鉴权隔离、双入口绑定、删除只读、Siri 纯文本确认流程、请求去重）。
 - `tests/upstream-logs.test.js`：上游访问明细独立数据库测试（`GET /models`、流式 SSE 与非流式 JSON 原始记录、保留 `Authorization` 与图片 base64、接口筛选禁缓存、保留条数裁剪与设为 0 关闭）。
 

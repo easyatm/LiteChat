@@ -352,7 +352,7 @@ function refreshMessageUsageSnapshot(messageId, version = 1) {
  * 从本地 response_items 表构建送给 Responses API 的完整结构化 input 数组
  * 仅保留活跃消息版本对应的项，保留 function_call / function_call_output 与 reasoning 配对
  */
-function buildResponsesInput(conversationId, upToTurnIndex = null) {
+function buildResponsesInput(conversationId, upToTurnIndex = null, supportsVision = false) {
   const db = getDb();
   let sql = `
     SELECT ri.payload_json
@@ -370,9 +370,18 @@ function buildResponsesInput(conversationId, upToTurnIndex = null) {
   const items = [];
   for (const r of rows) {
     const parsed = safeJsonParse(r.payload_json, null);
+    if (!supportsVision && parsed?.type === 'function_call_output' && Array.isArray(parsed.output)
+      && parsed.output.some(part => part.type === 'input_image')) {
+      parsed.output = parsed.output.filter(part => part.type === 'input_text').map(part => part.text).join('\n')
+        + '\n[Image omitted. This model does not support vision.]';
+    }
     if (parsed) items.push(parsed);
   }
   return items;
+}
+
+function toolOutput(text, imageUrl) {
+  return imageUrl ? [{ type: 'input_text', text }, { type: 'input_image', image_url: imageUrl }] : text;
 }
 
 /**
@@ -599,7 +608,7 @@ async function runAssistantLoop({
   try {
     for (let round = 0; round < config.maxToolRounds; round += 1) {
       lastRound = round;
-      const input = buildResponsesInput(conversation.id, turnIndex);
+      const input = buildResponsesInput(conversation.id, turnIndex, modelRow.supports_vision);
       const reqFallbackKey = genId('req');
       const roundStart = accumulatedText.length;
 
@@ -875,12 +884,14 @@ async function runAssistantLoop({
         }
 
         let resultText = '';
+        let imageUrl;
         let nextState = 'completed';
         try {
           const execRes = freshAuth.service_id === 'workspace'
-            ? executeWorkspaceTool(conversation, freshAuth.tool_name, parsedArgs, tcId, assistantMsgId)
+            ? await executeWorkspaceTool(conversation, freshAuth.tool_name, parsedArgs, tcId, assistantMsgId, modelRow.supports_vision, controller.signal)
             : await mcpManager.executeTool(freshAuth, freshAuth.tool_name, parsedArgs, controller.signal);
           resultText = execRes.text;
+          imageUrl = execRes.imageUrl;
           nextState = execRes.isError ? 'failed' : 'completed';
         } catch (err) {
           if (controller.signal.aborted) {
@@ -914,7 +925,7 @@ async function runAssistantLoop({
           payload: {
             type: 'function_call_output',
             call_id: fc.call_id,
-            output: resultText,
+            output: toolOutput(resultText, imageUrl),
           },
         });
 
@@ -1413,14 +1424,16 @@ export async function handleWebToolConfirm({ conversationId, toolCallId, approve
 
   try {
     let resultText = '';
+    let imageUrl;
     if (approve) {
       const parsedArgs = safeJsonParse(tc.args_json, {});
       let nextState = 'completed';
       try {
         const execRes = authCheck.tool.service_id === 'workspace'
-          ? executeWorkspaceTool(conv, tc.tool_name, parsedArgs, tc.id, tc.message_id)
+          ? await executeWorkspaceTool(conv, tc.tool_name, parsedArgs, tc.id, tc.message_id, modelRow.supports_vision, controller.signal)
           : await mcpManager.executeTool(authCheck.tool, tc.tool_name, parsedArgs, controller.signal);
         resultText = execRes.text;
+        imageUrl = execRes.imageUrl;
         nextState = execRes.isError ? 'failed' : 'completed';
       } catch (err) {
         if (controller.signal.aborted) {
@@ -1472,7 +1485,7 @@ export async function handleWebToolConfirm({ conversationId, toolCallId, approve
       payload: {
         type: 'function_call_output',
         call_id: tc.call_id,
-        output: resultText,
+        output: toolOutput(resultText, imageUrl),
       },
     });
 

@@ -195,7 +195,7 @@ export function validPath(value, root = false) {
   return value;
 }
 
-function assertSafeChildSegments(baseDir, segments) {
+export function assertSafeChildSegments(baseDir, segments) {
   let current = baseDir;
   for (const part of segments) {
     if (!part || part === '.' || part === '..') fail('invalid_path', '禁止越界路径');
@@ -418,6 +418,15 @@ export function publish(space, item, meta = {}) {
   return byId(item.id);
 }
 
+export function mutateNode(space, node, input, meta) {
+  try {
+    return mutate(space, { ...input, id: node.id, expectedVersion: node.version }, meta);
+  } catch (error) {
+    if (error.issue?.code === 'version_conflict') fail('file_changed', '文件已变更，请重新读取');
+    throw error;
+  }
+}
+
 export function mutate(space, input, meta = {}, batch = null) {
   if (!batch) {
     const created = [];
@@ -433,6 +442,9 @@ export function mutate(space, input, meta = {}, batch = null) {
   }
   const target = creating || action === 'move' ? validPath(input.path) : current.path;
   if (action !== 'trash') checkTarget(space, target, current?.id);
+  if ((creating || (action === 'move' && target !== current.path)) && fs.existsSync(disk(space, target))) {
+    fail('already_exists', '目标已存在');
+  }
   const item = current ? { ...current } : { id: uid('node'), kind: action === 'mkdir' ? 'dir' : 'file' };
   item.path = target;
   if (action === 'create' || action === 'save') {

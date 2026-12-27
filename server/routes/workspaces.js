@@ -9,7 +9,7 @@ import { isLocalExplorerAllowed } from '../security/access.js';
 import { isConversationBusy, expirePendingToolCalls } from '../services/chat.js';
 import { deleteDraftFile, getDraftFile, removeConversationWorkspaceDir } from '../services/files.js';
 import { browse, editText, workspaceTools } from '../services/workspaceTools.js';
-import { all, atPath, byId, changes, checkVersion, copyNode, disk, ensureDirChain, fail, history, importTemplate, MAX_WORKSPACE_FILE_BYTES, mutate, nodes, one, permissions, publicNode, rollbackBatch, run, snapshot,
+import { all, atPath, byId, changes, checkVersion, copyNode, disk, ensureDirChain, fail, history, importTemplate, isEditableMime, MAX_WORKSPACE_FILE_BYTES, mutate, nodes, one, permissions, publicNode, rollbackBatch, run, snapshot,
   template, templateBytes, uid, uniquePath, validPath, validateBytes } from '../services/workspace.js';
 import { requireSameOriginAndCsrf, requireWebAuth } from './middleware.js';
 
@@ -108,7 +108,8 @@ router.use('/workspaces/:space', (req, res, next) => { access(req.params.space, 
 router.get('/workspaces/:space/search', (req, res) => {
   const query = String(req.query.q || '');
   if (!query || query.length > 256) fail('invalid_input', '请输入 1 至 256 字符');
-  res.json(browse(req.params.space, 'workspace_search', { path: '', query, cursor: Number(req.query.cursor) || 0 }));
+  res.json(browse(req.params.space, 'workspace_search', { path: '', query, cursor: Number(req.query.cursor) || 0 },
+    node => ({ nodeId: node.id, version: node.version })));
 });
 router.get('/workspaces/:space/preview/:id', (req, res) => {
   const { space, id } = req.params;
@@ -118,11 +119,12 @@ router.get('/workspaces/:space/preview/:id', (req, res) => {
   const args = JSON.parse(call.args_json);
   const node = atPath(space, args.path);
   let original = '';
-  if (args.expectedVersion !== null) {
-    checkVersion(node, args.expectedVersion);
-    if (node.kind !== 'file' || node.mime.startsWith('image/')) fail('invalid_format', '仅文本可比较');
+  if (call.tool_name === 'workspace_edit' || call.tool_name === 'workspace_delete') {
+    if (!node) fail('not_found', '文件不存在');
+    if (node.kind !== 'file' || !isEditableMime(node.mime)) fail('invalid_format', '仅文本可比较');
     original = fs.readFileSync(snapshot(node).filePath, 'utf8');
-  } else if (node) fail('already_exists', '文件已存在');
+  } else if (call.tool_name !== 'workspace_write') fail('invalid_format', '该操作不支持差异预览');
+  else if (node) fail('already_exists', '文件已存在');
   const modified = args.edits ? editText(original, args.edits) : args.content || '';
   res.json({ original, modified });
 });
