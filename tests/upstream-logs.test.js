@@ -6,10 +6,12 @@ import { callResponsesApi, fetchUpstreamModels } from '../server/services/upstre
 import { encryptSecret } from '../server/security/auth.js';
 import {
   clearUpstreamLogs,
+  createPendingUpstreamLog,
   getUpstreamLogById,
   listUpstreamLogs,
   recordUpstreamLog,
   setUpstreamLogMaxCount,
+  updateUpstreamLog,
 } from '../server/services/upstreamLogs.js';
 
 test('上游访问明细：独立库原始记录（含 Authorization、base64 图片、原始 SSE、GET /models）与保留条数裁剪', async (context) => {
@@ -133,6 +135,25 @@ test('上游访问明细：独立库原始记录（含 Authorization、base64 �
     sortedCheck.logs.map((r) => r.modelId),
     ['newer', 'middle', 'older'],
   );
+
+  // 验证尚未返回的请求（pending）立即可查且支持状态筛选与后续更新
+  const pendingId = createPendingUpstreamLog({
+    createdAt: 3000,
+    purpose: 'chat',
+    modelId: 'inflight-model',
+    url: 'http://x/responses',
+    reqHeaders: { Authorization: 'Bearer sk-inflight' },
+    reqBodyText: '{"test":1}',
+  });
+  const pendingList = listUpstreamLogs({ status: 'pending', limit: 10 });
+  assert.equal(pendingList.logs.length, 1);
+  assert.equal(pendingList.logs[0].id, pendingId);
+  assert.equal(pendingList.logs[0].status, 'pending');
+  assert.equal(pendingList.logs[0].durationMs, null);
+  updateUpstreamLog(pendingId, { httpStatus: 200, status: 'completed', durationMs: 420, resBodyText: '{}' });
+  assert.equal(listUpstreamLogs({ status: 'pending', limit: 10 }).logs.length, 0);
+  assert.equal(getUpstreamLogById(pendingId).status, 'completed');
+  assert.equal(getUpstreamLogById(pendingId).durationMs, 420);
   setUpstreamLogMaxCount(0);
 
   // 非法配置拒绝

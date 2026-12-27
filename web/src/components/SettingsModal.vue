@@ -1,7 +1,7 @@
 <script setup>
 import TemplateEditor from './TemplateEditor.vue';
 import CodeEditor from './CodeEditor.vue';
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import AgentFace from './AgentFace.vue';
 import Icon from './Icon.vue';
 import { apiRequest } from '../lib/api.js';
@@ -1082,6 +1082,7 @@ const logPurposeLabels = {
 };
 
 const logStatusLabels = {
+  pending: '请求中',
   completed: '完成',
   incomplete: '未完成',
   failed: '失败',
@@ -1089,6 +1090,37 @@ const logStatusLabels = {
   aborted: '已中止',
   error: '异常',
 };
+
+const logNowTick = ref(Date.now());
+let logTickTimer = null;
+
+function formatPendingDuration(createdAt) {
+  const sec = Math.max(0, (logNowTick.value - Number(createdAt || logNowTick.value)) / 1000);
+  if (sec < 60) return `${sec.toFixed(0)}s`;
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}m ${String(s).padStart(2, '0')}s`;
+}
+
+watch(
+  () => upstreamLogs.value.some((item) => item.status === 'pending'),
+  (hasPending) => {
+    clearInterval(logTickTimer);
+    logTickTimer = null;
+    if (hasPending) {
+      logNowTick.value = Date.now();
+      logTickTimer = setInterval(() => {
+        logNowTick.value = Date.now();
+      }, 1000);
+    }
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  clearInterval(logTickTimer);
+  logTickTimer = null;
+});
 
 function formatJsonPretty(raw) {
   if (raw === null || raw === undefined) return '';
@@ -1124,6 +1156,7 @@ function formatLogTime(ts) {
 }
 
 function logStatusChipClass(status) {
+  if (status === 'pending') return 'log-chip-pending';
   if (status === 'completed') return 'on';
   if (status === 'failed' || status === 'error' || status === 'timeout') return 'log-chip-err';
   return 'orange';
@@ -1937,6 +1970,7 @@ defineExpose({ openAgentEditor });
                       </select>
                       <select v-model="upstreamLogStatus" class="input log-select" @change="loadUpstreamLogs(false)">
                         <option value="">全部状态</option>
+                        <option value="pending">请求中</option>
                         <option value="completed">完成</option>
                         <option value="incomplete">未完成</option>
                         <option value="failed">失败</option>
@@ -1999,7 +2033,8 @@ defineExpose({ openAgentEditor });
                         <span class="chip" :class="logStatusChipClass(item.status)">
                           {{ item.httpStatus || '-' }} · {{ logStatusLabels[item.status] || item.status }}
                         </span>
-                        <small v-if="item.durationMs != null">{{ item.durationMs }} ms</small>
+                        <small v-if="item.status === 'pending'" style="font-variant-numeric:tabular-nums">{{ formatPendingDuration(item.createdAt) }}</small>
+                        <small v-else-if="item.durationMs != null">{{ item.durationMs }} ms</small>
                       </div>
                     </div>
                     <div class="between wrap" style="gap:6px;margin-top:5px">

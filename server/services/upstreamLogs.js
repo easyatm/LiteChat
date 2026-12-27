@@ -63,6 +63,8 @@ export function initUpstreamLogsDb(customPath = null) {
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA busy_timeout = 5000;');
   db.exec(schemaSql);
+  // 服务重启时将遗留的请求中记录标记为已中止，避免永久停留在 pending 状态
+  db.prepare(`UPDATE upstream_logs SET status = 'aborted', error_text = '服务重启中断' WHERE status = 'pending'`).run();
   logsDbInstance = db;
   return db;
 }
@@ -148,6 +150,110 @@ export function pruneUpstreamLogs(maxCount = getUpstreamLogMaxCount()) {
 }
 
 /**
+ * 在发起上游请求时立即创建一条 pending 明细记录（供设置页实时查看尚未返回的请求）
+ */
+export function createPendingUpstreamLog(entry) {
+  try {
+    const maxCount = getUpstreamLogMaxCount();
+    if (maxCount <= 0) return null;
+
+    const db = getUpstreamLogsDb();
+    const reqBodyText = typeof entry.reqBodyText === 'string' ? entry.reqBodyText : '';
+    const reqHeadersJson = JSON.stringify(headersToObject(entry.reqHeaders));
+
+    const result = db
+      .prepare(
+        `INSERT INTO upstream_logs(
+          created_at, duration_ms, purpose, entry, conversation_id, message_id,
+          provider_id, provider_name, model_id, stream, method, url,
+          http_status, status, error_text, response_id, usage_json,
+          req_headers_json, req_body_text, res_headers_json, res_body_text,
+          res_summary_json, req_size, res_size
+        ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', '', '', NULL, ?, ?, '{}', '', NULL, ?, 0)`,
+      )
+      .run(
+        entry.createdAt || Date.now(),
+        String(entry.purpose || 'chat'),
+        String(entry.entry || 'web'),
+        String(entry.conversationId || ''),
+        String(entry.messageId || ''),
+        String(entry.providerId || ''),
+        String(entry.providerName || ''),
+        String(entry.modelId || ''),
+        entry.stream ? 1 : 0,
+        String(entry.method || 'POST').toUpperCase(),
+        String(entry.url || ''),
+        reqHeadersJson,
+        reqBodyText,
+        Buffer.byteLength(reqBodyText, 'utf8'),
+      );
+
+    pruneUpstreamLogs(maxCount);
+    return Number(result.lastInsertRowid);
+  } catch (err) {
+    logger.warn('UPSTREAM_LOG', '创建请求中上游明细失败', { err: err?.message });
+    return null;
+  }
+}
+
+/**
+ * 更新已有上游访问明细（用于响应头到达、请求完成、超时、中止或异常）
+ */
+export function updateUpstreamLog(id, patch) {
+  if (!id) return false;
+  try {
+    const db = getUpstreamLogsDb();
+    const sets = [];
+    const params = [];
+
+    if (patch.durationMs !== undefined) {
+      sets.push('duration_ms = ?');
+      params.push(Number.isFinite(patch.durationMs) ? Math.round(patch.durationMs) : null);
+    }
+    if (patch.httpStatus !== undefined) {
+      sets.push('http_status = ?');
+      params.push(Number.isFinite(patch.httpStatus) ? patch.httpStatus : null);
+    }
+    if (patch.status !== undefined) {
+      sets.push('status = ?');
+      params.push(String(patch.status || 'completed'));
+    }
+    if (patch.errorText !== undefined) {
+      sets.push('error_text = ?');
+      params.push(String(patch.errorText || ''));
+    }
+    if (patch.responseId !== undefined) {
+      sets.push('response_id = ?');
+      params.push(String(patch.responseId || ''));
+    }
+    if (patch.usage !== undefined) {
+      sets.push('usage_json = ?');
+      params.push(patch.usage ? JSON.stringify(patch.usage) : null);
+    }
+    if (patch.resHeaders !== undefined) {
+      sets.push('res_headers_json = ?');
+      params.push(JSON.stringify(headersToObject(patch.resHeaders)));
+    }
+    if (patch.resBodyText !== undefined) {
+      const bodyStr = typeof patch.resBodyText === 'string' ? patch.resBodyText : '';
+      sets.push('res_body_text = ?', 'res_size = ?');
+      params.push(bodyStr, Buffer.byteLength(bodyStr, 'utf8'));
+    }
+    if (patch.resSummary !== undefined) {
+      sets.push('res_summary_json = ?');
+      params.push(patch.resSummary ? JSON.stringify(patch.resSummary) : null);
+    }
+    if (!sets.length) return false;
+    params.push(id);
+    const res = db.prepare(`UPDATE upstream_logs SET ${sets.join(', ')} WHERE id = ?`).run(...params);
+    return Number(res.changes || 0) > 0;
+  } catch (err) {
+    logger.warn('UPSTREAM_LOG', '更新上游访问明细失败', { err: err?.message });
+    return false;
+  }
+}
+
+/**
  * 写入一条完整的上游 API 访问明细（保留原始请求与响应，失败不影响主流程）
  */
 export function recordUpstreamLog(entry) {
@@ -230,7 +336,7 @@ export function listUpstreamLogs({ purpose = '', status = '', q = '', limit = 50
     where.push('purpose = ?');
     params.push(purpose);
   }
-  if (status && ['completed', 'incomplete', 'failed', 'timeout', 'aborted', 'error'].includes(status)) {
+  if (status && ['pending', 'completed', 'incomplete', 'failed', 'timeout', 'aborted', 'error'].includes(status)) {
     where.push('status = ?');
     params.push(status);
   }

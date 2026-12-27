@@ -79,7 +79,7 @@ export const config = {
   maxWsConnections: 100,
 
   // 对话、上游与工具执行限制
-  upstreamTimeoutMs: parsePositiveInt(process.env.LITECHAT_UPSTREAM_TIMEOUT_MS, 90_000),
+  upstreamTimeoutMs: parsePositiveInt(process.env.LITECHAT_UPSTREAM_TIMEOUT_MS, 300_000),
   modelsFetchTimeoutMs: 15_000,
   auxTimeoutMs: 20_000,
   mcpConnectTimeoutMs: 15_000,

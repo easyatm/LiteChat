@@ -824,9 +824,45 @@ onMounted(() => {
   }
 });
 
+const thinkingNow = ref(Date.now());
+let thinkingTimer = null;
+
+function formatElapsedLive(msg) {
+  const start = Number(msg?.createdAt || thinkingNow.value);
+  const elapsedSec = Math.max(0, (thinkingNow.value - start) / 1000);
+  if (elapsedSec < 60) return `${elapsedSec.toFixed(1)}s`;
+  const m = Math.floor(elapsedSec / 60);
+  const s = Math.floor(elapsedSec % 60);
+  return `${m}m ${String(s).padStart(2, '0')}s`;
+}
+
+function getThinkingLabel(msg) {
+  if (!msg?.text && !msg?.toolCalls?.length) return '正在思考';
+  if (msg?.toolCalls?.length) return '正在思考';
+  return '正在生成';
+}
+
+const hasRunningMessage = computed(() => state.messages.some((m) => m.status === 'running'));
+watch(
+  hasRunningMessage,
+  (running) => {
+    clearInterval(thinkingTimer);
+    thinkingTimer = null;
+    if (running) {
+      thinkingNow.value = Date.now();
+      thinkingTimer = setInterval(() => {
+        thinkingNow.value = Date.now();
+      }, 100);
+    }
+  },
+  { immediate: true },
+);
+
 onBeforeUnmount(() => {
   cancelCloseSubmenu();
   stopVoice();
+  clearInterval(thinkingTimer);
+  thinkingTimer = null;
   window.removeEventListener('resize', updateMainMetrics);
   if (dprMedia) {
     if (dprMedia.removeEventListener) dprMedia.removeEventListener('change', onDprChange);
@@ -1026,7 +1062,12 @@ watch(() => state.selectedAgentId, () => { state.templateVersion = ''; });
                     </template>
                   </div>
                 </template>
-                <span v-if="msg.status === 'running' && !msg.text && !msg.toolCalls?.length" class="muted">正在思考…</span>
+                <div v-if="msg.status === 'running'" class="thinking-bar" role="status" aria-live="polite">
+                  <span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span class="thinking-label">{{ getThinkingLabel(msg) }}</span>
+                  <span class="thinking-sep" aria-hidden="true"></span>
+                  <span class="thinking-timer">{{ formatElapsedLive(msg) }}</span>
+                </div>
 
                 <!-- 助手生成的文件 -->
                 <div v-if="msg.files && msg.files.length" class="row wrap messageFiles">

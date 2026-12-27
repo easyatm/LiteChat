@@ -2,7 +2,7 @@ import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { decryptSecret } from '../security/auth.js';
 import { buildUpstreamUrls } from './urlHelper.js';
-import { headersToObject, recordUpstreamLog } from './upstreamLogs.js';
+import { createPendingUpstreamLog, headersToObject, updateUpstreamLog } from './upstreamLogs.js';
 
 // OpenAI Responses API 适配器（严格保留路径前缀，绝不自动补 /v1，绝不回退 Chat Completions）
 
@@ -71,6 +71,19 @@ export async function fetchUpstreamModels(baseUrl, apiKeyPlain = '', logMeta = {
   let resBodyText = '';
   let status = 'completed';
   let errorText = '';
+  const logId = createPendingUpstreamLog({
+    createdAt: startAt,
+    purpose: 'models',
+    entry: logMeta.entry || 'settings',
+    providerId: logMeta.providerId || '',
+    providerName: logMeta.providerName || '',
+    modelId: '',
+    stream: false,
+    method: 'GET',
+    url: urls.modelsUrl,
+    reqHeaders: headers,
+    reqBodyText: '',
+  });
   try {
     const res = await fetch(urls.modelsUrl, {
       method: 'GET',
@@ -118,22 +131,11 @@ export async function fetchUpstreamModels(baseUrl, apiKeyPlain = '', logMeta = {
     throw err;
   } finally {
     clearTimeout(timer);
-    recordUpstreamLog({
-      createdAt: startAt,
+    updateUpstreamLog(logId, {
       durationMs: Date.now() - startAt,
-      purpose: 'models',
-      entry: logMeta.entry || 'settings',
-      providerId: logMeta.providerId || '',
-      providerName: logMeta.providerName || '',
-      modelId: '',
-      stream: false,
-      method: 'GET',
-      url: urls.modelsUrl,
       httpStatus,
       status,
       errorText,
-      reqHeaders: headers,
-      reqBodyText: '',
       resHeaders,
       resBodyText,
     });
@@ -291,6 +293,21 @@ export async function callResponsesApi({
   const functionCalls = [];
 
   const startAt = Date.now();
+  const logId = createPendingUpstreamLog({
+    createdAt: startAt,
+    purpose: logMeta.purpose || 'chat',
+    entry: logMeta.entry || 'web',
+    conversationId: logMeta.conversationId || '',
+    messageId: logMeta.messageId || '',
+    providerId: logMeta.providerId || provider?.id || '',
+    providerName: logMeta.providerName || provider?.name || '',
+    modelId,
+    stream,
+    method: 'POST',
+    url: urls.responsesUrl,
+    reqHeaders,
+    reqBodyText,
+  });
   logger.info('UPSTREAM', '发起 Responses 请求', {
     url: urls.responsesUrl,
     model: modelId,
@@ -309,6 +326,7 @@ export async function callResponsesApi({
 
     httpStatus = res.status;
     resHeaders = headersToObject(res.headers);
+    updateUpstreamLog(logId, { httpStatus, resHeaders });
     const contentType = String(res.headers.get('content-type') || '').toLowerCase();
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
@@ -514,26 +532,13 @@ export async function callResponsesApi({
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onExternalAbort);
-    recordUpstreamLog({
-      createdAt: startAt,
+    updateUpstreamLog(logId, {
       durationMs: Date.now() - startAt,
-      purpose: logMeta.purpose || 'chat',
-      entry: logMeta.entry || 'web',
-      conversationId: logMeta.conversationId || '',
-      messageId: logMeta.messageId || '',
-      providerId: logMeta.providerId || provider?.id || '',
-      providerName: logMeta.providerName || provider?.name || '',
-      modelId,
-      stream,
-      method: 'POST',
-      url: urls.responsesUrl,
       httpStatus,
       status: logStatus,
       errorText: logErrorText,
       responseId,
       usage,
-      reqHeaders,
-      reqBodyText,
       resHeaders,
       resBodyText,
       resSummary: stream
