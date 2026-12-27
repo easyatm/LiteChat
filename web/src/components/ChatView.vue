@@ -618,10 +618,89 @@ function fillIdea(promptText) {
   nextTick(() => draftEl.value?.focus());
 }
 
+// 输入框发送历史上下键切换（保留当前未发送草稿，仅在首行按上键 / 末行按下键时触发）
+const historyIndex = ref(-1);
+const historyDraft = ref('');
+const sentHistory = computed(() => {
+  const list = [];
+  for (const m of state.messages) {
+    if (m.role !== 'user') continue;
+    const text = typeof m.text === 'string' ? m.text : '';
+    if (!text.trim()) continue;
+    if (list.length && list.at(-1) === text) continue;
+    list.push(text);
+  }
+  return list;
+});
+
+function resetInputHistory() {
+  historyIndex.value = -1;
+  historyDraft.value = '';
+}
+
+watch(() => state.activeChatId, resetInputHistory);
+
+function onDraftInput() {
+  if (historyIndex.value !== -1) {
+    historyIndex.value = -1;
+    historyDraft.value = '';
+  }
+}
+
+function applyHistoryText(text, caretToStart) {
+  state.draftText = text;
+  nextTick(() => {
+    resizeTextarea();
+    const el = draftEl.value;
+    if (!el) return;
+    const pos = caretToStart ? 0 : el.value.length;
+    el.setSelectionRange(pos, pos);
+  });
+}
+
 function handleDraftKeydown(e) {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !window.matchMedia('(pointer: coarse)').matches) {
+  if (e.isComposing) return;
+  if (e.key === 'Enter' && !e.shiftKey && !window.matchMedia('(pointer: coarse)').matches) {
     e.preventDefault();
     if (!isActiveBusy.value) handleSendClick();
+    return;
+  }
+  const el = draftEl.value;
+  if (!el || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+  // 存在选区时保留原生光标行为
+  if (el.selectionStart !== el.selectionEnd) return;
+
+  if (e.key === 'ArrowUp') {
+    const list = sentHistory.value;
+    if (!list.length) return;
+    // 仅当光标位于第一行时才切换历史，避免干扰多行文本上下移动光标
+    const onFirstLine = !el.value.slice(0, el.selectionStart).includes('\n');
+    if (!onFirstLine) return;
+    e.preventDefault();
+    if (historyIndex.value === -1) {
+      historyDraft.value = state.draftText;
+      historyIndex.value = list.length - 1;
+    } else if (historyIndex.value > 0) {
+      historyIndex.value -= 1;
+    }
+    applyHistoryText(list[historyIndex.value], true);
+    return;
+  }
+
+  if (e.key === 'ArrowDown' && historyIndex.value !== -1) {
+    // 仅当光标位于最后一行时才向后切换或还原草稿
+    const onLastLine = !el.value.slice(el.selectionEnd).includes('\n');
+    if (!onLastLine) return;
+    e.preventDefault();
+    const list = sentHistory.value;
+    if (historyIndex.value < list.length - 1) {
+      historyIndex.value += 1;
+      applyHistoryText(list[historyIndex.value], false);
+    } else {
+      const saved = historyDraft.value;
+      resetInputHistory();
+      applyHistoryText(saved, false);
+    }
   }
 }
 
@@ -631,7 +710,8 @@ function handleSendClick() {
     return;
   }
   stopVoice();
-  sendWsMessage(state.draftText);
+  const sent = sendWsMessage(state.draftText);
+  if (sent) resetInputHistory();
 }
 
 async function uploadFiles(fileList) {
@@ -1006,33 +1086,6 @@ watch(() => state.selectedAgentId, () => { state.templateVersion = ''; });
                 </button>
               </div>
               <div>{{ msg.text }}</div>
-              <div
-                v-if="shouldRenderUsageBar(msg, idx)"
-                class="usage"
-                aria-label="对应回复的 Token 用量"
-                title="输入（未命中缓存） / 输出（不含思考） / 缓存 / 思考；— 表示未上报"
-              >
-                <span title="输入（已扣除缓存）" aria-label="输入">
-                  <Icon name="up" :size="13" />
-                  <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.inputTokens) }}</b>
-                </span>
-                <span title="输出（已扣除思考）" aria-label="输出">
-                  <Icon name="down" :size="13" />
-                  <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.outputTokens) }}</b>
-                </span>
-                <span title="缓存命中" aria-label="缓存">
-                  <Icon name="zap" :size="13" />
-                  <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.cachedTokens) }}</b>
-                </span>
-                <span title="思考推理" aria-label="思考">
-                  <Icon name="bulb" :size="13" />
-                  <b>{{ formatTokenCount(getMessageUsage(msg, idx)?.reasoningTokens) }}</b>
-                </span>
-                <span title="AI 处理耗时" aria-label="耗时">
-                  <Icon name="clock" :size="13" />
-                  <b>{{ formatDuration(getMessageDurationMs(msg, idx)) }}</b>
-                </span>
-              </div>
             </template>
 
             <!-- 助手消息 -->
@@ -1224,6 +1277,7 @@ watch(() => state.selectedAgentId, () => { state.templateVersion = ''; });
               aria-label="消息输入框"
               rows="1"
               :placeholder="selectedAgent ? `给${selectedAgent.name}发送消息…` : '请先选择助手…'"
+              @input="onDraftInput"
               @keydown="handleDraftKeydown"
               @paste="onPaste"
             ></textarea>
