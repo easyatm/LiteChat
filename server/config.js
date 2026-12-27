@@ -84,7 +84,6 @@ export const config = {
   auxTimeoutMs: 20_000,
   mcpConnectTimeoutMs: 15_000,
   mcpToolTimeoutMs: 30_000,
-  maxToolRounds: 8,
   maxToolResultBytes: 64 * 1024,
   confirmationTtlMs: 10 * 60 * 1000,
 

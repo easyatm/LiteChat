@@ -606,7 +606,8 @@ async function runAssistantLoop({
   };
 
   try {
-    for (let round = 0; round < config.maxToolRounds; round += 1) {
+    // 不限制工具连续调用轮数，由模型完成、手动确认暂停或用户停止/异常退出
+    for (let round = 0; ; round += 1) {
       lastRound = round;
       const input = buildResponsesInput(conversation.id, turnIndex, modelRow.supports_vision);
       const reqFallbackKey = genId('req');
@@ -935,28 +936,6 @@ async function runAssistantLoop({
       }
       // 工具结果已回传，继续下一轮 Responses 请求
     }
-
-    // 超出最大工具轮数
-    const usage = refreshMessageUsageSnapshot(assistantMsgId, version);
-    const durationMs = calcDuration();
-    const statusText = `工具连续调用已达到上限（${config.maxToolRounds} 轮）`;
-    db.prepare(
-      `UPDATE messages SET status = 'incomplete', status_text = ?, duration_ms = ?, updated_at = ? WHERE id = ?`,
-    ).run(statusText, durationMs, Date.now(), assistantMsgId);
-    if (emit) {
-      emit('chat.completed', {
-        conversationId: conversation.id,
-        messageId: assistantMsgId,
-        turnIndex,
-        text: accumulatedText,
-        status: 'incomplete',
-        statusText,
-        usage,
-        durationMs,
-        files: [],
-      });
-    }
-    return { kind: 'incomplete', text: accumulatedText || statusText, statusText, usage, durationMs };
   } catch (err) {
     // 记录异常前已收到的用量（若存在）
     if (err?.usage) {
