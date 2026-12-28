@@ -111,6 +111,10 @@ export function useWorkbench() {
   const tabs = ref([]);
   const active = ref(null);
   const selected = ref(null);
+  const selectedIds = ref([]);
+  const selectionAnchorId = ref('');
+  const undoStack = ref([]);
+  const redoStack = ref([]);
   const expanded = reactive(new Set());
   const search = ref('');
   const trash = ref(false);
@@ -126,7 +130,112 @@ export function useWorkbench() {
     previewLogs.value = [];
     runtimeError.value = '';
   }
-  const clipboard = ref(null); // { mode: 'copy' | 'cut', node }
+  const clipboard = ref(null); // { mode: 'copy' | 'cut', nodes: [] }
+  const selectedNodes = computed(() => {
+    const idSet = new Set(selectedIds.value);
+    const items = tree.value.filter(item => idSet.has(item.id) && Boolean(item.deleted) === trash.value);
+    if (items.length) return items;
+    if (selected.value && !selected.value.deleted === !trash.value) {
+      const live = tree.value.find(item => item.id === selected.value.id);
+      return live ? [live] : [];
+    }
+    return [];
+  });
+
+  function filterTopLevelNodes(nodes = []) {
+    const sorted = [...nodes].sort((a, b) => a.path.length - b.path.length);
+    const kept = [];
+    for (const node of sorted) {
+      if (kept.some(parent => parent.kind === 'dir' && node.path.startsWith(parent.path + '/'))) continue;
+      kept.push(node);
+    }
+    return kept;
+  }
+
+  function selectSingle(node) {
+    if (!node) {
+      selected.value = null;
+      selectedIds.value = [];
+      selectionAnchorId.value = '';
+      return;
+    }
+    selected.value = node;
+    selectedIds.value = [node.id];
+    selectionAnchorId.value = node.id;
+  }
+
+  function toggleSelect(node) {
+    if (!node) return;
+    const exists = selectedIds.value.includes(node.id);
+    if (exists) {
+      selectedIds.value = selectedIds.value.filter(id => id !== node.id);
+      if (selected.value?.id === node.id) {
+        const lastId = selectedIds.value.at(-1);
+        selected.value = tree.value.find(item => item.id === lastId) || null;
+      }
+    } else {
+      selectedIds.value = [...selectedIds.value, node.id];
+      selected.value = node;
+    }
+    selectionAnchorId.value = node.id;
+  }
+
+  function selectRange(node, list = visible.value) {
+    if (!node) return;
+    const anchor = selectionAnchorId.value || selected.value?.id || node.id;
+    const aIdx = list.findIndex(item => item.id === anchor);
+    const bIdx = list.findIndex(item => item.id === node.id);
+    if (aIdx < 0 || bIdx < 0) {
+      selectSingle(node);
+      return;
+    }
+    const start = Math.min(aIdx, bIdx);
+    const end = Math.max(aIdx, bIdx);
+    selectedIds.value = list.slice(start, end + 1).filter(item => item.id !== 'draft').map(item => item.id);
+    selected.value = node;
+    if (!selectionAnchorId.value) selectionAnchorId.value = anchor;
+  }
+
+  function selectAllVisible() {
+    const ids = visible.value.filter(item => item.id !== 'draft').map(item => item.id);
+    selectedIds.value = ids;
+    if (ids.length && !ids.includes(selected.value?.id)) {
+      selected.value = tree.value.find(item => item.id === ids[0]) || null;
+    }
+  }
+
+  function clearSelection() {
+    selected.value = null;
+    selectedIds.value = [];
+    selectionAnchorId.value = '';
+  }
+
+  function pushUndo(entry) {
+    if (!entry?.items?.length) return;
+    undoStack.value.push(entry);
+    if (undoStack.value.length > 50) undoStack.value.splice(0, undoStack.value.length - 50);
+    redoStack.value = [];
+  }
+
+  function syncMovedPaths(oldPath, newPath) {
+    reveal(newPath);
+    const renamed = name => name === oldPath || name.startsWith(oldPath + '/') ? newPath + name.slice(oldPath.length) : name;
+    for (const name of [...expanded]) {
+      const next = renamed(name);
+      if (next !== name) {
+        expanded.delete(name);
+        expanded.add(next);
+      }
+    }
+    for (const tab of tabs.value) {
+      if (!isFileTab(tab)) continue;
+      const nextPath = renamed(tab.path);
+      if (nextPath !== tab.path) tab.path = nextPath;
+    }
+    if (space.value === (state.project?.id || state.activeChatId)) {
+      state.directory = renamed(state.directory);
+    }
+  }
   const isMobile = typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches;
   const layout = reactive({
     left: true,
@@ -473,6 +582,9 @@ export function useWorkbench() {
       const treeChanged = Boolean(lastTreeSig) && nextTreeSig !== lastTreeSig;
       lastTreeSig = nextTreeSig;
       selected.value = rows.find(item => item.id === selected.value?.id) || null;
+      const validIds = new Set(rows.map(item => item.id));
+      selectedIds.value = selectedIds.value.filter(id => validIds.has(id));
+      if (!selectedIds.value.length && selected.value) selectedIds.value = [selected.value.id];
       let activeHtmlUpdated = false;
       for (const tab of tabs.value) {
         if (!isFileTab(tab)) continue;
@@ -637,6 +749,9 @@ export function useWorkbench() {
     lastTreeSig = '';
     tabs.value = [];
     tree.value = [];
+    clearSelection();
+    undoStack.value = [];
+    redoStack.value = [];
     focus(null);
     expanded.clear();
     search.value = '';
@@ -733,46 +848,144 @@ export function useWorkbench() {
   }
 
   async function modify(node, operation, targetPath, options = {}) {
+    const prevPath = node.path;
     const body = { expectedVersion: node.version, path: targetPath, recursive: Boolean(options.recursive) };
     await api(`${url.value}/${node.id}${operation === 'restore' ? '/restore' : ''}`, {
       method: { restore: 'POST', trash: 'DELETE', move: 'PATCH' }[operation],
       body,
     });
     if (operation === 'move') {
-      reveal(targetPath);
-      const renamed = name => name === node.path || name.startsWith(node.path + '/') ? targetPath + name.slice(node.path.length) : name;
-      for (const name of [...expanded]) {
-        if (renamed(name) !== name) {
-          expanded.delete(name);
-          expanded.add(renamed(name));
-        }
-      }
-      for (const tab of tabs.value) {
-        const nextPath = renamed(tab.path);
-        if (nextPath !== tab.path) tab.path = nextPath;
-      }
-      if (space.value === (state.project?.id || state.activeChatId)) {
-        state.directory = renamed(state.directory);
+      syncMovedPaths(prevPath, targetPath);
+      if (options.recordUndo !== false && targetPath !== prevPath) {
+        pushUndo({
+          kind: options.undoKind || 'move',
+          items: [{ id: node.id, fromPath: prevPath, toPath: targetPath }],
+        });
       }
     } else if (operation === 'trash') {
       // 关闭已被移入回收站的标签
-      const trashedTabs = tabs.value.filter(tab => tab.id === node.id || tab.path.startsWith(node.path + '/'));
+      const trashedTabs = tabs.value.filter(tab => isFileTab(tab) && (tab.id === node.id || tab.path.startsWith(node.path + '/')));
       if (trashedTabs.length) {
         tabs.value = tabs.value.filter(tab => !trashedTabs.includes(tab));
         if (trashedTabs.includes(active.value)) focus(tabs.value.at(-1) || null);
       }
     }
-    await refresh();
-    schedulePersist();
+    if (!options.skipRefresh) {
+      await refresh();
+      schedulePersist();
+    }
   }
 
-  async function trashWithConfirm(node) {
-    if (!node || readonly.value) return;
-    const isDir = node.kind === 'dir';
-    const hasChildren = isDir && tree.value.some(item => !item.deleted && item.path.startsWith(node.path + '/'));
-    const msg = hasChildren
-      ? `确定将非空文件夹「${node.path}」及其全部子内容移入回收站吗？`
-      : `确定将「${node.path}」移入回收站吗？`;
+  /**
+   * 批量移动文件/文件夹到目标目录（自动过滤被选中的子项，并记录为单次撤销步骤）
+   */
+  async function moveNodes(nodes, targetDir = '', options = {}) {
+    if (readonly.value) return [];
+    const list = filterTopLevelNodes(
+      (Array.isArray(nodes) ? nodes : [nodes]).filter(item => item && !item.deleted),
+    );
+    const moved = [];
+    const errors = [];
+    for (const source of list) {
+      const latest = tree.value.find(item => item.id === source.id && !item.deleted);
+      if (!latest) continue;
+      const baseName = latest.path.split('/').pop();
+      const dest = targetDir ? `${targetDir}/${baseName}` : baseName;
+      if (dest === latest.path) continue;
+      if (latest.kind === 'dir' && dest.startsWith(latest.path + '/')) {
+        errors.push(`不能将「${latest.path}」移入自身子目录`);
+        continue;
+      }
+      try {
+        await modify(latest, 'move', dest, { recordUndo: false, skipRefresh: true });
+        moved.push({ id: latest.id, fromPath: latest.path, toPath: dest });
+      } catch (err) {
+        errors.push(`${latest.path}：${err?.message || '移动失败'}`);
+      }
+    }
+    if (moved.length) {
+      if (options.recordUndo !== false) {
+        pushUndo({ kind: options.undoKind || 'move', items: moved });
+      }
+      if (targetDir) expanded.add(targetDir);
+      await refresh();
+      selectedIds.value = moved.map(item => item.id);
+      selected.value = tree.value.find(item => item.id === moved[0].id) || null;
+      schedulePersist();
+      showToast(moved.length === 1 ? '已移动' : `已移动 ${moved.length} 项`);
+    }
+    if (errors.length) showToast(errors[0]);
+    return moved;
+  }
+
+  async function applyHistoryEntry(entry, direction) {
+    if (!entry?.items?.length || readonly.value) return false;
+    const isUndo = direction === 'undo';
+    const items = isUndo ? [...entry.items].reverse() : [...entry.items];
+    const done = [];
+    const errors = [];
+    for (const item of items) {
+      const latest = tree.value.find(n => n.id === item.id && !n.deleted);
+      if (!latest) {
+        errors.push(`目标已不存在或已删除：${isUndo ? item.toPath : item.fromPath}`);
+        continue;
+      }
+      const nextPath = isUndo ? item.fromPath : item.toPath;
+      if (latest.path === nextPath) {
+        done.push(item);
+        continue;
+      }
+      try {
+        await modify(latest, 'move', nextPath, { recordUndo: false, skipRefresh: true });
+        done.push(item);
+      } catch (err) {
+        errors.push(`${latest.path}：${err?.message || '操作失败'}`);
+      }
+    }
+    if (done.length) {
+      await refresh();
+      selectedIds.value = done.map(item => item.id);
+      selected.value = tree.value.find(item => item.id === done[0].id) || null;
+      schedulePersist();
+      const label = entry.kind === 'rename' ? '重命名' : '移动';
+      showToast(isUndo ? `已撤销${label}` : `已重做${label}`);
+    }
+    if (errors.length) showToast(errors[0]);
+    return done.length > 0;
+  }
+
+  async function undoTreeOp() {
+    if (!undoStack.value.length || readonly.value) return;
+    const entry = undoStack.value.pop();
+    const ok = await applyHistoryEntry(entry, 'undo');
+    if (ok) redoStack.value.push(entry);
+    else undoStack.value.push(entry);
+  }
+
+  async function redoTreeOp() {
+    if (!redoStack.value.length || readonly.value) return;
+    const entry = redoStack.value.pop();
+    const ok = await applyHistoryEntry(entry, 'redo');
+    if (ok) undoStack.value.push(entry);
+    else redoStack.value.push(entry);
+  }
+
+  async function trashWithConfirm(target) {
+    if (!target || readonly.value) return;
+    const list = filterTopLevelNodes(
+      (Array.isArray(target) ? target : [target]).filter(item => item && !item.deleted),
+    );
+    if (!list.length) return;
+    let msg;
+    if (list.length === 1) {
+      const node = list[0];
+      const hasChildren = node.kind === 'dir' && tree.value.some(item => !item.deleted && item.path.startsWith(node.path + '/'));
+      msg = hasChildren
+        ? `确定将非空文件夹「${node.path}」及其全部子内容移入回收站吗？`
+        : `确定将「${node.path}」移入回收站吗？`;
+    } else {
+      msg = `确定将选中的 ${list.length} 项移入回收站吗？`;
+    }
     const ok = await showConfirm(msg, {
       title: '移入回收站',
       confirmText: '删除',
@@ -781,28 +994,41 @@ export function useWorkbench() {
       danger: true,
     });
     if (!ok) return;
-    await modify(node, 'trash', undefined, { recursive: true });
-    showToast('已移入回收站');
+    const errors = [];
+    for (const node of list) {
+      const latest = tree.value.find(item => item.id === node.id && !item.deleted);
+      if (!latest) continue;
+      try {
+        await modify(latest, 'trash', undefined, { recursive: true, skipRefresh: true });
+      } catch (err) {
+        errors.push(`${latest.path}：${err?.message || '删除失败'}`);
+      }
+    }
+    clearSelection();
+    await refresh();
+    schedulePersist();
+    if (errors.length) showToast(errors[0]);
+    else showToast(list.length === 1 ? '已移入回收站' : `已将 ${list.length} 项移入回收站`);
   }
 
   async function pasteInto(targetDir = '') {
     const clip = clipboard.value;
-    if (!clip?.node || readonly.value) return;
-    const node = tree.value.find(n => n.id === clip.node.id && !n.deleted);
-    if (!node) {
+    const rawNodes = clip?.nodes || (clip?.node ? [clip.node] : []);
+    if (!rawNodes.length || readonly.value) return;
+    const liveNodes = filterTopLevelNodes(
+      rawNodes.map(item => tree.value.find(n => n.id === item.id && !n.deleted)).filter(Boolean),
+    );
+    if (!liveNodes.length) {
       clipboard.value = null;
       return showToast('剪贴板中的项目已不存在');
     }
     if (clip.mode === 'copy') {
-      await copyNodeTo(node.id, targetDir);
-      showToast('已粘贴');
-    } else if (clip.mode === 'cut') {
-      const baseName = node.path.split('/').pop();
-      const dest = targetDir ? `${targetDir}/${baseName}` : baseName;
-      if (dest !== node.path) {
-        await modify(node, 'move', dest);
-        showToast('已移动');
+      for (const node of liveNodes) {
+        await copyNodeTo(node.id, targetDir);
       }
+      showToast(liveNodes.length === 1 ? '已粘贴' : `已粘贴 ${liveNodes.length} 项`);
+    } else if (clip.mode === 'cut') {
+      await moveNodes(liveNodes, targetDir, { undoKind: 'move' });
       clipboard.value = null;
     }
   }
@@ -1153,9 +1379,10 @@ export function useWorkbench() {
   });
 
   return {
-    project, spaces, space, current, readonly, tree, tabs, active, selected, expanded, search, trash, timeline, diff, mode, page, frame, runtimeError, previewLogs, clearPreviewLogs, clipboard, layout, prefix, visible,
+    project, spaces, space, current, readonly, tree, tabs, active, selected, selectedIds, selectedNodes, undoStack, redoStack, expanded, search, trash, timeline, diff, mode, page, frame, runtimeError, previewLogs, clearPreviewLogs, clipboard, layout, prefix, visible,
     mcpLogs, mcpUnread, mcpEnabled, mcpLoading,
-    display, focus, pinTab, getHistory, open, refresh, save, closeTab, closeTabs, revealInExplorer, revealInTree, leave, choose, create, uploadFile, uploadBatch, copyNodeTo, modify, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
+    selectSingle, toggleSelect, selectRange, selectAllVisible, clearSelection,
+    display, focus, pinTab, getHistory, open, refresh, save, closeTab, closeTabs, revealInExplorer, revealInTree, leave, choose, create, uploadFile, uploadBatch, copyNodeTo, modify, moveNodes, undoTreeOp, redoTreeOp, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
     openSettingsTab, openMcpLogTab, loadMcpStatus, loadMcpLogs, clearMcpLogs, toggleSideTab,
   };
 }

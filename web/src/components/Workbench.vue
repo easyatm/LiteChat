@@ -29,9 +29,10 @@ import ProjectSettingsTab from './ProjectSettingsTab.vue';
 import './workspace.css';
 
 const {
-  project, spaces, space, current, readonly, tree, tabs, active, selected, expanded, search, trash, timeline, diff, mode, page, frame, runtimeError, previewLogs, clearPreviewLogs, clipboard, layout, prefix, visible,
+  project, spaces, space, current, readonly, tree, tabs, active, selected, selectedIds, selectedNodes, undoStack, redoStack, expanded, search, trash, timeline, diff, mode, page, frame, runtimeError, previewLogs, clearPreviewLogs, clipboard, layout, prefix, visible,
   mcpLogs, mcpUnread, mcpEnabled, mcpLoading,
-  display, focus, pinTab, getHistory, open, refresh, save, closeTab, closeTabs, revealInExplorer, revealInTree, leave, choose, create, uploadBatch, modify, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
+  selectSingle, toggleSelect, selectRange, selectAllVisible, clearSelection,
+  display, focus, pinTab, getHistory, open, refresh, save, closeTab, closeTabs, revealInExplorer, revealInTree, leave, choose, create, uploadBatch, modify, moveNodes, undoTreeOp, redoTreeOp, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
   openSettingsTab, openMcpLogTab, loadMcpLogs, clearMcpLogs, toggleSideTab,
 } = useWorkbench();
 
@@ -189,7 +190,7 @@ async function commitPath(inputName) {
   const { node, kind, content, parent } = editing.value;
   if (node) {
     const targetPath = parent ? `${parent}/${cleanName}` : cleanName;
-    if (targetPath !== node.path) await modify(node, 'move', targetPath);
+    if (targetPath !== node.path) await modify(node, 'move', targetPath, { undoKind: 'rename' });
   } else {
     const targetPath = parent ? `${parent}/${cleanName}` : cleanName;
     await create(kind, targetPath, content);
@@ -336,19 +337,37 @@ const mobileTabs = computed(() => (
       ]
 ));
 
-// ===== 文件树单击预览 / 双击正式打开 =====
-function onRowClick(node) {
+// ===== 文件树单选/多选（Ctrl/Cmd 切换，Shift 范围选择）、单击预览 / 双击正式打开 =====
+function scrollRowIntoView(nodeId) {
+  if (!nodeId || !treeScrollEl.value) return;
+  nextTick(() => {
+    const el = treeScrollEl.value?.querySelector(`[data-node-id="${CSS.escape(nodeId)}"]`);
+    el?.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function onRowClick(event, node) {
   if (node.id === 'draft') return;
+  explorerEl.value?.focus({ preventScroll: true });
+  if (event?.ctrlKey || event?.metaKey) {
+    toggleSelect(node);
+    return;
+  }
+  if (event?.shiftKey) {
+    selectRange(node, visible.value);
+    return;
+  }
+  selectSingle(node);
   if (node.kind === 'dir') {
     open(node).catch(warn);
   } else {
-    selected.value = node;
     open(node, undefined, undefined, { preview: true }).catch(warn);
   }
 }
 
 function onRowDblClick(node) {
   if (node.id === 'draft' || node.kind === 'dir') return;
+  selectSingle(node);
   open(node, undefined, undefined, { preview: false }).catch(warn);
 }
 
@@ -375,7 +394,11 @@ function openContextMenu(event, node = null) {
   event.stopPropagation();
   if (node?.id === 'draft') return;
   tabCtxMenu.value = null;
-  if (node) selected.value = node;
+  if (node) {
+    if (!selectedIds.value.includes(node.id)) selectSingle(node);
+  } else {
+    clearSelection();
+  }
   const kind = trash.value ? 'trash' : node ? (node.kind === 'dir' ? 'dir' : 'file') : 'bg';
   ctxMenu.value = { x: event.clientX, y: event.clientY, node: node || null, kind };
   positionContextMenu(event.clientX, event.clientY);
@@ -509,21 +532,39 @@ function handleCtxAction(action) {
     case 'upload':
       triggerUpload(targetDir);
       break;
-    case 'copy':
-      if (node) clipboard.value = { mode: 'copy', node };
+    case 'copy': {
+      const nodesToCopy = selectedNodes.value.length ? selectedNodes.value : (node ? [node] : []);
+      if (nodesToCopy.length) {
+        clipboard.value = { mode: 'copy', nodes: nodesToCopy };
+        showToast(nodesToCopy.length === 1 ? '已复制' : `已复制 ${nodesToCopy.length} 项`);
+      }
       break;
-    case 'cut':
-      if (node) clipboard.value = { mode: 'cut', node };
+    }
+    case 'cut': {
+      const nodesToCut = selectedNodes.value.length ? selectedNodes.value : (node ? [node] : []);
+      if (nodesToCut.length) {
+        clipboard.value = { mode: 'cut', nodes: nodesToCut };
+        showToast(nodesToCut.length === 1 ? '已剪切' : `已剪切 ${nodesToCut.length} 项`);
+      }
       break;
+    }
     case 'paste':
       pasteInto(targetDir).catch(warn);
+      break;
+    case 'undo':
+      undoTreeOp().catch(warn);
+      break;
+    case 'redo':
+      redoTreeOp().catch(warn);
       break;
     case 'rename':
       if (node) begin(node.kind, node);
       break;
-    case 'trash':
-      if (node) trashWithConfirm(node).catch(warn);
+    case 'trash': {
+      const targets = selectedNodes.value.length ? selectedNodes.value : (node ? [node] : []);
+      if (targets.length) trashWithConfirm(targets).catch(warn);
       break;
+    }
     case 'restore':
       if (node) modify(node, 'restore').catch(warn);
       break;
@@ -564,7 +605,7 @@ function handleCtxAction(action) {
   }
 }
 
-// ===== 文件树键盘快捷键 =====
+// ===== 文件树键盘快捷键（含多选、范围选择、移动/重命名撤销重做） =====
 function handleTreeKeydown(event) {
   if (editing.value || event.target.closest('input, textarea, select')) return;
   if (!space.value) return;
@@ -572,6 +613,7 @@ function handleTreeKeydown(event) {
   const idx = selected.value ? list.findIndex(item => item.id === selected.value.id) : -1;
   const node = idx >= 0 ? list[idx] : null;
   const mod = event.ctrlKey || event.metaKey;
+  const key = event.key.toLowerCase();
 
   if (event.key === 'Escape') {
     if (ctxMenu.value) {
@@ -579,25 +621,72 @@ function handleTreeKeydown(event) {
       ctxMenu.value = null;
     } else if (clipboard.value?.mode === 'cut') {
       clipboard.value = null;
+    } else if (selectedIds.value.length > 1) {
+      event.preventDefault();
+      if (node) selectSingle(node);
+      else clearSelection();
     }
+    return;
+  }
+  if (mod && key === 'z') {
+    event.preventDefault();
+    if (event.shiftKey) redoTreeOp().catch(warn);
+    else undoTreeOp().catch(warn);
+    return;
+  }
+  if (mod && key === 'y') {
+    event.preventDefault();
+    redoTreeOp().catch(warn);
+    return;
+  }
+  if (mod && key === 'a') {
+    event.preventDefault();
+    selectAllVisible();
     return;
   }
   if (event.key === 'ArrowDown') {
     event.preventDefault();
     const next = list[Math.min(list.length - 1, idx + 1)];
-    if (next) selected.value = next;
+    if (next) {
+      if (event.shiftKey) selectRange(next, list);
+      else selectSingle(next);
+      scrollRowIntoView(next.id);
+    }
     return;
   }
   if (event.key === 'ArrowUp') {
     event.preventDefault();
     const prev = list[Math.max(0, idx <= 0 ? 0 : idx - 1)];
-    if (prev) selected.value = prev;
+    if (prev) {
+      if (event.shiftKey) selectRange(prev, list);
+      else selectSingle(prev);
+      scrollRowIntoView(prev.id);
+    }
+    return;
+  }
+  if (event.key === 'Home' && list.length) {
+    event.preventDefault();
+    const first = list[0];
+    if (event.shiftKey) selectRange(first, list);
+    else selectSingle(first);
+    scrollRowIntoView(first.id);
+    return;
+  }
+  if (event.key === 'End' && list.length) {
+    event.preventDefault();
+    const last = list[list.length - 1];
+    if (event.shiftKey) selectRange(last, list);
+    else selectSingle(last);
+    scrollRowIntoView(last.id);
     return;
   }
   if (event.key === 'ArrowRight' && node?.kind === 'dir' && !trash.value) {
     event.preventDefault();
     if (!expanded.has(node.path)) expanded.add(node.path);
-    else if (list[idx + 1]?.path.startsWith(node.path + '/')) selected.value = list[idx + 1];
+    else if (list[idx + 1]?.path.startsWith(node.path + '/')) {
+      selectSingle(list[idx + 1]);
+      scrollRowIntoView(list[idx + 1].id);
+    }
     return;
   }
   if (event.key === 'ArrowLeft' && node && !trash.value) {
@@ -609,7 +698,10 @@ function handleTreeKeydown(event) {
       if (slash >= 0) {
         const parentPath = node.path.slice(0, slash);
         const parentNode = list.find(item => item.path === parentPath);
-        if (parentNode) selected.value = parentNode;
+        if (parentNode) {
+          selectSingle(parentNode);
+          scrollRowIntoView(parentNode.id);
+        }
       }
     }
     return;
@@ -624,21 +716,21 @@ function handleTreeKeydown(event) {
     begin(node.kind, node);
     return;
   }
-  if (event.key === 'Delete' && node && !readonly.value && !trash.value) {
+  if (event.key === 'Delete' && selectedNodes.value.length && !readonly.value && !trash.value) {
     event.preventDefault();
-    trashWithConfirm(node).catch(warn);
+    trashWithConfirm(selectedNodes.value).catch(warn);
     return;
   }
-  if (mod && event.key.toLowerCase() === 'c' && node && !trash.value) {
+  if (mod && key === 'c' && selectedNodes.value.length && !trash.value) {
     event.preventDefault();
-    clipboard.value = { mode: 'copy', node };
-    showToast('已复制');
+    clipboard.value = { mode: 'copy', nodes: [...selectedNodes.value] };
+    showToast(selectedNodes.value.length === 1 ? '已复制' : `已复制 ${selectedNodes.value.length} 项`);
     return;
   }
-  if (mod && event.key.toLowerCase() === 'x' && node && !readonly.value && !trash.value) {
+  if (mod && key === 'x' && selectedNodes.value.length && !readonly.value && !trash.value) {
     event.preventDefault();
-    clipboard.value = { mode: 'cut', node };
-    showToast('已剪切');
+    clipboard.value = { mode: 'cut', nodes: [...selectedNodes.value] };
+    showToast(selectedNodes.value.length === 1 ? '已剪切' : `已剪切 ${selectedNodes.value.length} 项`);
     return;
   }
 }
@@ -668,7 +760,7 @@ async function handlePaste(event) {
   }
 }
 
-// ===== 拖拽上传（外部文件 & 非空文件夹）以及内部移动 =====
+// ===== 拖拽上传（外部文件 & 非空文件夹）以及多选内部移动 =====
 const INTERNAL_DRAG_TYPE = 'application/x-litechat-node';
 
 function onRowDragStart(event, node) {
@@ -676,7 +768,11 @@ function onRowDragStart(event, node) {
     event.preventDefault();
     return;
   }
-  event.dataTransfer.setData(INTERNAL_DRAG_TYPE, node.id);
+  if (!selectedIds.value.includes(node.id)) {
+    selectSingle(node);
+  }
+  const ids = selectedIds.value.length ? selectedIds.value : [node.id];
+  event.dataTransfer.setData(INTERNAL_DRAG_TYPE, JSON.stringify(ids));
   event.dataTransfer.effectAllowed = 'move';
 }
 
@@ -710,16 +806,21 @@ async function handleDrop(event, targetDirNode = null) {
   event.stopPropagation();
 
   const targetDir = targetDirNode?.kind === 'dir' ? targetDirNode.path : '';
-  const internalId = event.dataTransfer?.getData(INTERNAL_DRAG_TYPE);
-  if (internalId) {
-    const source = tree.value.find(item => item.id === internalId && !item.deleted);
-    if (!source) return;
-    const baseName = source.path.split('/').pop();
-    const dest = targetDir ? `${targetDir}/${baseName}` : baseName;
-    if (dest === source.path) return;
+  const rawInternal = event.dataTransfer?.getData(INTERNAL_DRAG_TYPE);
+  if (rawInternal) {
+    let ids = [];
     try {
-      await modify(source, 'move', dest);
-      if (targetDir) expanded.add(targetDir);
+      const parsed = JSON.parse(rawInternal);
+      ids = Array.isArray(parsed) ? parsed : [rawInternal];
+    } catch {
+      ids = [rawInternal];
+    }
+    const sources = ids
+      .map(id => tree.value.find(item => item.id === id && !item.deleted))
+      .filter(Boolean);
+    if (!sources.length) return;
+    try {
+      await moveNodes(sources, targetDir, { undoKind: 'move' });
     } catch (err) {
       warn(err);
     }
@@ -898,7 +999,7 @@ onBeforeUnmount(() => {
             ref="treeScrollEl"
             class="tree-scroll"
             :class="{ 'is-drop-target': dragOverBg }"
-            @click.self="selected = null"
+            @click.self="clearSelection()"
             @contextmenu.self="openContextMenu($event, null)"
             @dragover="onTreeDragOver"
             @dragleave="onTreeDragLeave"
@@ -910,12 +1011,13 @@ onBeforeUnmount(() => {
               :data-node-id="node.id"
               class="tree-row"
               :class="{
-                chosen: selected?.id === node.id,
-                'is-cut': clipboard?.mode === 'cut' && clipboard?.node?.id === node.id,
+                chosen: selectedIds.includes(node.id) || selected?.id === node.id,
+                'is-focused': selected?.id === node.id && selectedIds.length > 1,
+                'is-cut': clipboard?.mode === 'cut' && (clipboard?.nodes || (clipboard?.node ? [clipboard.node] : [])).some(item => item.id === node.id),
                 'is-drop-dir': dragOverDirId === node.id,
               }"
               :draggable="node.id !== 'draft' && !readonly && !trash && !editing"
-              @click="onRowClick(node)"
+              @click="onRowClick($event, node)"
               @dblclick="onRowDblClick(node)"
               @contextmenu="openContextMenu($event, node)"
               @dragstart="onRowDragStart($event, node)"
@@ -1312,6 +1414,17 @@ onBeforeUnmount(() => {
             <div v-if="!readonly && ctxMenu.node" class="ctx-sep"></div>
             <button class="ctx-item" @click="handleCtxAction('toggleTrash')"><span>返回目录</span></button>
           </template>
+          <template v-else-if="selectedIds.length > 1 && (ctxMenu.kind === 'file' || ctxMenu.kind === 'dir')">
+            <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('copy')"><span>复制 ({{ selectedIds.length }} 项)</span><kbd>Ctrl+C</kbd></button>
+            <button v-if="!readonly" class="ctx-item" @click="handleCtxAction('cut')"><span>剪切 ({{ selectedIds.length }} 项)</span><kbd>Ctrl+X</kbd></button>
+            <div v-if="!readonly" class="ctx-sep"></div>
+            <button v-if="!readonly" class="ctx-item is-danger" @click="handleCtxAction('trash')"><span>移入回收站 ({{ selectedIds.length }} 项)</span><kbd>Delete</kbd></button>
+            <template v-if="!readonly && (undoStack.length || redoStack.length)">
+              <div class="ctx-sep"></div>
+              <button v-if="undoStack.length" class="ctx-item" @click="handleCtxAction('undo')"><span>撤销{{ undoStack.at(-1)?.kind === 'rename' ? '重命名' : '移动' }}</span><kbd>Ctrl+Z</kbd></button>
+              <button v-if="redoStack.length" class="ctx-item" @click="handleCtxAction('redo')"><span>重做{{ redoStack.at(-1)?.kind === 'rename' ? '重命名' : '移动' }}</span><kbd>Ctrl+Y</kbd></button>
+            </template>
+          </template>
           <template v-else-if="ctxMenu.kind === 'file'">
             <button class="ctx-item" @click="handleCtxAction('open')"><span>打开</span><kbd>Enter</kbd></button>
             <button v-if="canPreview(ctxMenu.node)" class="ctx-item" @click="handleCtxAction('preview')"><span>预览</span></button>
@@ -1349,6 +1462,11 @@ onBeforeUnmount(() => {
             <button v-if="state.canRevealInExplorer" class="ctx-item" @click="handleCtxAction('revealExplorer')"><span>在资源管理器中打开</span></button>
             <button class="ctx-item" @click="handleCtxAction('toggleTrash')"><span>回收站</span></button>
             <button class="ctx-item" @click="handleCtxAction('refresh')"><span>刷新</span></button>
+            <template v-if="!readonly && (undoStack.length || redoStack.length)">
+              <div class="ctx-sep"></div>
+              <button v-if="undoStack.length" class="ctx-item" @click="handleCtxAction('undo')"><span>撤销{{ undoStack.at(-1)?.kind === 'rename' ? '重命名' : '移动' }}</span><kbd>Ctrl+Z</kbd></button>
+              <button v-if="redoStack.length" class="ctx-item" @click="handleCtxAction('redo')"><span>重做{{ redoStack.at(-1)?.kind === 'rename' ? '重命名' : '移动' }}</span><kbd>Ctrl+Y</kbd></button>
+            </template>
           </template>
         </div>
       </div>

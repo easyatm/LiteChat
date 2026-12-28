@@ -369,6 +369,7 @@
 }
 .tree-row:hover { background:var(--hover) }
 .tree-row.chosen { background:var(--tone);color:var(--ink) }
+.tree-row.is-focused { outline:1px solid color-mix(in srgb, var(--accent) 65%, transparent);outline-offset:-1px }
 .tree-row.is-cut { opacity:.48 }
 .tree-row.is-drop-dir { background:var(--tone);outline:1px solid var(--accent);outline-offset:-1px }
 .tree-entry { flex:1;height:100%;gap:4px;padding-right:4px }
