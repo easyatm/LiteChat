@@ -629,7 +629,10 @@
 }
 .console-empty { margin:0;padding:12px 10px;text-align:center;color:var(--hint);font-size:12px }
 .ide-preview { overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:24px;line-height:1.7;font-size:15px;flex:1 }
+.ide-preview.is-markdown { padding:0;overflow:hidden;display:flex;flex-direction:column;white-space:normal }
 .ide-preview .md-view { white-space:normal;max-width:960px }
+.ide-preview.is-markdown > .md-view { flex:1;min-height:0;overflow:auto;padding:24px 28px;max-width:none }
+.ide-preview.is-markdown > .md-view > * { max-width:960px }
 .ide-preview td { padding:4px 10px;border:1px solid var(--line) }
 .image-stage {
   flex:1;

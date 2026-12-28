@@ -1347,8 +1347,8 @@ onBeforeUnmount(() => {
               <span class="muted">二进制文件（{{ formatFileSize(active.size) }}），不支持文本编辑</span>
               <a class="btn" :href="fileUrl(active) + '&download=1'"><Icon name="download" :size="16" />下载文件</a>
             </div>
-            <div v-else-if="mode === 'preview'" class="ide-preview">
-              <MarkdownView v-if="rendered.markdown != null" :source="rendered.markdown" />
+            <div v-else-if="mode === 'preview'" class="ide-preview" :class="{ 'is-markdown': rendered.markdown != null }">
+              <MarkdownView v-if="rendered.markdown != null" :source="rendered.markdown" show-outline />
               <table v-else-if="rendered.rows">
                 <tr v-for="(row, index) in rendered.rows" :key="index">
                   <td v-for="(cell, col) in row" :key="col">{{ cell }}</td>

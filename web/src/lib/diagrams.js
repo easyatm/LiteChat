@@ -82,7 +82,8 @@ export function renderMermaidSvg(code, isDark = false) {
         securityLevel: 'strict',
         suppressErrorRendering: true,
         theme,
-        fontFamily: 'inherit',
+        // 使用与内置 arimo 度量表一致的 Arial 作为拉丁字族，降低中英混排估算偏差
+        fontFamily: 'Arial, "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif',
       });
       mermaidThemeApplied = theme;
     }
@@ -154,4 +155,46 @@ export async function renderPlantUmlSvg(code, isDark = false) {
     'PlantUML 渲染超时',
   );
   return sanitizeSvg(svg);
+}
+
+/**
+ * 渲染到真实 DOM 后，依据浏览器实际字体度量修正 Mermaid 标签背景框宽度，防止中英文混排文字溢出边框
+ */
+export function fitMermaidLabelBoxes(svgEl) {
+  if (!svgEl || typeof svgEl.querySelectorAll !== 'function') return;
+  const adjustRectToText = (group, rect, text, padX, padY) => {
+    if (!rect || !text) return;
+    try {
+      const tb = text.getBBox();
+      if (!tb || tb.width <= 0) return;
+      const rx = parseFloat(rect.getAttribute('x'));
+      const ry = parseFloat(rect.getAttribute('y'));
+      const rw = parseFloat(rect.getAttribute('width'));
+      const rh = parseFloat(rect.getAttribute('height'));
+      if (!Number.isFinite(rx) || !Number.isFinite(rw)) return;
+      const neededW = tb.width + padX * 2;
+      if (neededW > rw) {
+        const cx = rx + rw / 2;
+        rect.setAttribute('x', String((cx - neededW / 2).toFixed(2)));
+        rect.setAttribute('width', String(neededW.toFixed(2)));
+      }
+      if (Number.isFinite(ry) && Number.isFinite(rh)) {
+        const neededH = tb.height + padY * 2;
+        if (neededH > rh) {
+          const cy = ry + rh / 2;
+          rect.setAttribute('y', String((cy - neededH / 2).toFixed(2)));
+          rect.setAttribute('height', String(neededH.toFixed(2)));
+        }
+      }
+    } catch {
+      // 忽略离屏或不可测元素
+    }
+  };
+
+  for (const g of svgEl.querySelectorAll('g.edgeLabel')) {
+    adjustRectToText(g, g.querySelector('rect'), g.querySelector('text'), 12, 6);
+  }
+  for (const g of svgEl.querySelectorAll('g.node')) {
+    adjustRectToText(g, g.querySelector(':scope > rect'), g.querySelector('text'), 14, 8);
+  }
 }

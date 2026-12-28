@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import Icon from './Icon.vue';
-import { renderMermaidSvg, renderPlantUmlSvg } from '../lib/diagrams.js';
+import { fitMermaidLabelBoxes, renderMermaidSvg, renderPlantUmlSvg } from '../lib/diagrams.js';
 import { copyToClipboard } from '../lib/format.js';
 import { showToast, state } from '../lib/store.js';
 
@@ -60,10 +60,21 @@ function toggleSource() {
   } else {
     showSource.value = false;
     nextTick(() => {
-      // 切回图表后解除锁定，保持自然尺寸
+      // 切回图表后解除锁定，保持自然尺寸并复核标签边框尺寸
       lockedHeight.value = 0;
+      syncFittedLabels();
     });
   }
+}
+
+function syncFittedLabels() {
+  if (props.kind !== 'mermaid') return;
+  nextTick(() => {
+    const inlineSvg = canvasEl.value?.querySelector('svg');
+    if (inlineSvg) fitMermaidLabelBoxes(inlineSvg);
+    const lbSvg = lbSvgWrapEl.value?.querySelector('svg');
+    if (lbSvg) fitMermaidLabelBoxes(lbSvg);
+  });
 }
 
 async function doRender() {
@@ -84,6 +95,7 @@ async function doRender() {
       : await renderPlantUmlSvg(source, isDark);
     if (seq !== renderSeq) return;
     svg.value = output;
+    syncFittedLabels();
   } catch (err) {
     if (seq !== renderSeq) return;
     svg.value = '';
@@ -211,7 +223,15 @@ function openLightbox() {
 }
 
 watch([lbScale, svg, lbShowSource], () => {
-  if (lightboxOpen.value && !lbShowSource.value) nextTick(applyLightboxSvgSize);
+  if (lightboxOpen.value && !lbShowSource.value) {
+    nextTick(() => {
+      applyLightboxSvgSize();
+      if (props.kind === 'mermaid') {
+        const lbSvg = lbSvgWrapEl.value?.querySelector('svg');
+        if (lbSvg) fitMermaidLabelBoxes(lbSvg);
+      }
+    });
+  }
 });
 
 function closeLightbox() {
@@ -229,6 +249,8 @@ function onLbWheel(event) {
 function onLbPointerDown(event) {
   if (lbShowSource.value || event.button !== 0) return;
   if (event.target.closest('button')) return;
+  event.preventDefault();
+  window.getSelection?.()?.removeAllRanges();
   lbDragging.value = true;
   dragMoved = false;
   dragOrigin = {

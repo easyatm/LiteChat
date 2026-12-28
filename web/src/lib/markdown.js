@@ -79,9 +79,21 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
 
 function sanitizeMarkdownHtml(html) {
   return DOMPurify.sanitize(html, {
-    ADD_ATTR: ['target', 'rel'],
+    ADD_ATTR: ['target', 'rel', 'data-md-heading'],
     FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
   });
+}
+
+function headingPlainText(inlineToken) {
+  if (!inlineToken) return '';
+  if (Array.isArray(inlineToken.children) && inlineToken.children.length) {
+    return inlineToken.children
+      .filter((child) => child.type === 'text' || child.type === 'code_inline')
+      .map((child) => child.content)
+      .join('')
+      .trim();
+  }
+  return String(inlineToken.content || '').trim();
 }
 
 function isFenceClosed(source, token) {
@@ -95,18 +107,18 @@ function isFenceClosed(source, token) {
 }
 
 /**
- * 将 Markdown 文本解析为渲染块数组：
- * - { type: 'html', html }：经 DOMPurify 清洗后的 markdown-it HTML（含标题/表格/列表/引用/粗斜体/链接/图片等）
- * - { type: 'code', lang, code, html }：顶层代码块（附带 highlight.js 高亮结果与原文供复制）
- * - { type: 'diagram', kind: 'mermaid' | 'plantuml', lang, code, closed }：顶层图表块
+ * 解析 Markdown 文档，同时返回渲染块与目录大纲标题列表：
+ * - blocks: Array<html | code | diagram>
+ * - headings: Array<{ id, level, text }>
  */
-export function parseMarkdown(text) {
+export function parseMarkdownDocument(text) {
   const source = String(text ?? '');
-  if (!source) return [];
+  if (!source) return { blocks: [], headings: [] };
 
   const env = {};
   const tokens = md.parse(source, env);
   const blocks = [];
+  const headings = [];
   let htmlBuffer = [];
 
   const flushHtml = () => {
@@ -118,7 +130,19 @@ export function parseMarkdown(text) {
     }
   };
 
-  for (const token of tokens) {
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token.type === 'heading_open' && token.level === 0) {
+      const level = Number(token.tag?.slice(1)) || 1;
+      const title = headingPlainText(tokens[i + 1]);
+      if (title) {
+        const id = `md-h-${headings.length}`;
+        token.attrSet('data-md-heading', id);
+        headings.push({ id, level, text: title });
+      }
+      htmlBuffer.push(token);
+      continue;
+    }
     if (token.type === 'fence' && token.level === 0) {
       flushHtml();
       const lang = normalizeLang(token.info);
@@ -146,7 +170,11 @@ export function parseMarkdown(text) {
     htmlBuffer.push(token);
   }
   flushHtml();
-  return blocks;
+  return { blocks, headings };
+}
+
+export function parseMarkdown(text) {
+  return parseMarkdownDocument(text).blocks;
 }
 
 /**
