@@ -1,11 +1,11 @@
 <script setup>
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { state } from '../lib/store.js';
-const props = defineProps({ modelValue: String, compare: String, language: String, readonly: Boolean, line: Number });
-const emit = defineEmits(['update:modelValue', 'position', 'save', 'selection']);
+const props = defineProps({ modelValue: String, compare: String, language: String, readonly: Boolean, line: Number, previewable: Boolean });
+const emit = defineEmits(['update:modelValue', 'position', 'save', 'selection', 'preview']);
 const host = ref(null);
 const fallback = ref(matchMedia('(pointer: coarse)').matches);
-let api, editor, model, original, disposed = false;
+let api, editor, model, original, previewCtxKey, disposed = false;
 const theme = () => {
   const mode = state.theme === 'light' || state.theme === 'dark'
     ? state.theme
@@ -34,6 +34,15 @@ onMounted(async () => {
     } else {
       editor = api.editor.create(host.value, { ...options, model });
       editor.addCommand(api.KeyMod.CtrlCmd | api.KeyCode.KeyS, () => emit('save'));
+      previewCtxKey = editor.createContextKey('canPreviewFile', Boolean(props.previewable));
+      editor.addAction({
+        id: 'litechat.previewFile',
+        label: '预览',
+        precondition: 'canPreviewFile',
+        contextMenuGroupId: 'navigation',
+        contextMenuOrder: 0.5,
+        run: () => emit('preview'),
+      });
       editor.onDidChangeCursorPosition(event => emit('position', event.position));
       editor.onDidChangeCursorSelection(event => emit('selection', model.getValueInRange(event.selection)));
       model.onDidChangeContent(() => emit('update:modelValue', model.getValue()));
@@ -46,6 +55,7 @@ watch(() => props.compare, value => { if (original && original.getValue() !== va
 watch(() => props.language, language => { if (model) api.editor.setModelLanguage(model, language); });
 watch(() => props.line, jump);
 watch(() => props.readonly, value => { if (!original) editor?.updateOptions({ readOnly:value }); });
+watch(() => props.previewable, value => { previewCtxKey?.set(Boolean(value)); });
 watch(() => state.theme, () => api?.editor.setTheme(theme()));
 onBeforeUnmount(() => { disposed = true; editor?.dispose(); model?.dispose(); original?.dispose(); });
 </script>

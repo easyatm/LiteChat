@@ -32,7 +32,7 @@ const {
   project, spaces, space, current, readonly, tree, tabs, active, selected, selectedIds, selectedNodes, undoStack, redoStack, expanded, search, trash, timeline, diff, mode, page, frame, runtimeError, previewLogs, clearPreviewLogs, clipboard, layout, prefix, visible,
   mcpLogs, mcpUnread, mcpEnabled, mcpLoading,
   selectSingle, toggleSelect, selectRange, selectAllVisible, clearSelection,
-  display, focus, pinTab, getHistory, open, refresh, save, closeTab, closeTabs, revealInExplorer, revealInTree, leave, choose, create, uploadBatch, modify, moveNodes, undoTreeOp, redoTreeOp, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
+  display, focus, promoteTab, pinTab, getHistory, open, refresh, save, closeTab, closeTabs, revealInExplorer, revealInTree, leave, choose, create, uploadBatch, modify, moveNodes, undoTreeOp, redoTreeOp, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
   openSettingsTab, openMcpLogTab, loadMcpLogs, clearMcpLogs, toggleSideTab,
 } = useWorkbench();
 
@@ -141,6 +141,25 @@ const rows = computed(() => {
 
 function rowIcon(node) {
   return getFileIcon(node, node.kind === 'dir' && expanded.has(node.path));
+}
+
+function canPreviewNode(node) {
+  if (!node || node.id === 'draft' || node.kind !== 'file' || node.deleted) return false;
+  return canPreview(node) || (ext(node) === 'html' && !readonly.value);
+}
+
+function openNodePreview(node) {
+  if (!canPreviewNode(node)) return;
+  selectSingle(node);
+  const targetMode = ext(node) === 'html' ? 'run' : 'preview';
+  open(node, undefined, undefined, { preview: true, mode: targetMode }).catch(warn);
+}
+
+function previewTab(tab) {
+  if (!tab || !canPreviewNode(tab)) return;
+  if (active.value !== tab) focus(tab);
+  if (ext(tab) === 'html') runPage().catch(warn);
+  else display('preview');
 }
 
 function tabIcon(tab) {
@@ -369,6 +388,12 @@ function onRowDblClick(node) {
   if (node.id === 'draft' || node.kind === 'dir') return;
   selectSingle(node);
   open(node, undefined, undefined, { preview: false }).catch(warn);
+}
+
+function onTreeBgDblClick() {
+  if (!space.value || readonly.value || trash.value || editing.value) return;
+  clearSelection();
+  begin('file', null, '', '');
 }
 
 // ===== 右键菜单（支持在菜单已打开时再次右键无缝切换目标） =====
@@ -1000,6 +1025,7 @@ onBeforeUnmount(() => {
             class="tree-scroll"
             :class="{ 'is-drop-target': dragOverBg }"
             @click.self="clearSelection()"
+            @dblclick.self="onTreeBgDblClick"
             @contextmenu.self="openContextMenu($event, null)"
             @dragover="onTreeDragOver"
             @dragleave="onTreeDragLeave"
@@ -1055,13 +1081,22 @@ onBeforeUnmount(() => {
                 <span v-else class="ell tree-label">{{ search.trim() || trash ? node.path : node.path.split('/').pop() }}</span>
               </span>
               <button
+                v-if="canPreviewNode(node) && !trash && !editing"
+                type="button"
+                class="ico tree-preview-btn"
+                title="预览"
+                aria-label="预览"
+                @click.stop="openNodePreview(node)"
+                @dblclick.stop
+              ><Icon name="eye" :size="14" /></button>
+              <button
                 v-if="trash && !readonly && node.id !== 'draft'"
                 class="ico tree-restore-btn"
                 title="恢复"
                 @click.stop="modify(node, 'restore').catch(warn)"
               ><Icon name="retry" :size="14" /></button>
             </div>
-            <p class="empty" v-if="!rows.length" @contextmenu="openContextMenu($event, null)">{{ search ? '未找到文件' : trash ? '回收站为空' : '空目录' }}</p>
+            <p class="empty" v-if="!rows.length" @dblclick="onTreeBgDblClick" @contextmenu="openContextMenu($event, null)">{{ search ? '未找到文件' : trash ? '回收站为空' : '空目录' }}</p>
           </div>
 
           <button v-if="prefix && !readonly" class="ell upload-dir-bar" @click="state.directory = state.directory === selected.path ? '' : selected.path">
@@ -1125,10 +1160,10 @@ onBeforeUnmount(() => {
               :key="tab.id"
               :data-tab-id="tab.id"
               class="file-tab"
-              :class="{ chosen: active === tab, 'is-preview': tab.preview }"
+              :class="{ chosen: active === tab, 'is-preview': tab.preview, 'is-pinned': tab.pinned }"
               :title="tab.path"
               @click="focus(tab)"
-              @dblclick.stop="closeTab(tab).catch(warn)"
+              @dblclick.stop="promoteTab(tab)"
               @contextmenu="openTabContextMenu($event, tab)"
               @mousedown.middle.prevent
               @auxclick.middle.prevent="closeTab(tab).catch(warn)"
@@ -1142,6 +1177,17 @@ onBeforeUnmount(() => {
               <span class="tab-label ell">{{ tab.path.split('/').pop() }}</span>
               <span v-if="dirty(tab)" class="tab-dirty" aria-label="未保存">●</span>
               <button
+                v-if="tab.pinned"
+                type="button"
+                class="tab-pin"
+                title="已固定（点击取消固定）"
+                aria-label="取消固定标签"
+                @click.stop="pinTab(tab)"
+                @dblclick.stop
+              ><Icon name="pin" :size="13" /></button>
+              <button
+                v-else
+                type="button"
                 class="tab-close"
                 title="关闭文件"
                 aria-label="关闭文件"
@@ -1255,9 +1301,11 @@ onBeforeUnmount(() => {
               :language="language(tab)"
               :line="tab.line"
               :readonly="readonly || !!tab.deleted"
+              :previewable="canPreviewNode(tab)"
               @position="tab.position = $event"
               @selection="tab.selection = $event"
               @save="save(tab).catch(warn)"
+              @preview="previewTab(tab)"
             />
           </template>
 
@@ -1486,14 +1534,14 @@ onBeforeUnmount(() => {
           @click.stop
           @contextmenu.prevent.stop
         >
-          <button class="ctx-item" @click="handleTabCtxAction('close')"><span>关闭</span></button>
-          <button class="ctx-item" :disabled="tabs.length <= 1" @click="handleTabCtxAction('closeOthers')"><span>关闭其他</span></button>
-          <button class="ctx-item" :disabled="tabs.indexOf(tabCtxMenu.tab) >= tabs.length - 1" @click="handleTabCtxAction('closeRight')"><span>关闭右侧</span></button>
-          <button class="ctx-item" :disabled="!tabs.some(t => !dirty(t))" @click="handleTabCtxAction('closeSaved')"><span>关闭已保存</span></button>
-          <button class="ctx-item" @click="handleTabCtxAction('closeAll')"><span>关闭全部</span></button>
+          <button class="ctx-item" :disabled="tabCtxMenu.tab?.pinned" @click="handleTabCtxAction('close')"><span>关闭</span></button>
+          <button class="ctx-item" :disabled="!tabs.some(t => t !== tabCtxMenu.tab && !t.pinned)" @click="handleTabCtxAction('closeOthers')"><span>关闭其他</span></button>
+          <button class="ctx-item" :disabled="!tabs.slice(tabs.indexOf(tabCtxMenu.tab) + 1).some(t => !t.pinned)" @click="handleTabCtxAction('closeRight')"><span>关闭右侧</span></button>
+          <button class="ctx-item" :disabled="!tabs.some(t => !dirty(t) && !t.pinned)" @click="handleTabCtxAction('closeSaved')"><span>关闭已保存</span></button>
+          <button class="ctx-item" :disabled="!tabs.some(t => !t.pinned)" @click="handleTabCtxAction('closeAll')"><span>关闭全部</span></button>
+          <div class="ctx-sep"></div>
+          <button class="ctx-item" @click="handleTabCtxAction('pin')"><span>{{ tabCtxMenu.tab?.pinned ? '取消固定' : '固定标签' }}</span></button>
           <template v-if="isFileTab(tabCtxMenu.tab)">
-            <div class="ctx-sep"></div>
-            <button v-if="tabCtxMenu.tab?.preview" class="ctx-item" @click="handleTabCtxAction('pin')"><span>固定标签</span></button>
             <button class="ctx-item" @click="handleTabCtxAction('copyPath')"><span>复制相对路径</span></button>
             <button class="ctx-item" @click="handleTabCtxAction('revealTree')"><span>在文件树中定位</span></button>
             <button v-if="state.canRevealInExplorer" class="ctx-item" @click="handleTabCtxAction('revealExplorer')"><span>在资源管理器中打开</span></button>

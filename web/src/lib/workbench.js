@@ -322,6 +322,7 @@ export function useWorkbench() {
         id: tab.id,
         path: tab.path,
         preview: Boolean(tab.preview),
+        pinned: Boolean(tab.pinned),
         viewMode: ['edit', 'preview', 'run'].includes(tab.viewMode) ? tab.viewMode : 'edit',
         line: tab.line || 1,
         position: tab.position || { lineNumber: 1, column: 1 },
@@ -488,11 +489,18 @@ export function useWorkbench() {
     }
   }
 
-  function pinTab(tab) {
+  function promoteTab(tab) {
     if (tab && tab.preview) {
       tab.preview = false;
       schedulePersist();
     }
+  }
+
+  function pinTab(tab) {
+    if (!tab) return;
+    tab.pinned = !tab.pinned;
+    if (tab.pinned && tab.preview) tab.preview = false;
+    schedulePersist();
   }
 
   async function getHistory(more = false) {
@@ -672,7 +680,7 @@ export function useWorkbench() {
   }
 
   async function closeTab(tab) {
-    if (!tab) return;
+    if (!tab || tab.pinned) return;
     if (dirty(tab)) {
       const choice = await showUnsavedDialog(tab.path);
       if (choice === 'cancel') return;
@@ -693,7 +701,7 @@ export function useWorkbench() {
   async function closeTabs(list) {
     const targets = [...(list || [])];
     for (const tab of targets) {
-      if (!tabs.value.includes(tab)) continue;
+      if (!tabs.value.includes(tab) || tab.pinned) continue;
       if (dirty(tab)) {
         const choice = await showUnsavedDialog(tab.path);
         if (choice === 'cancel') return;
@@ -1195,6 +1203,7 @@ export function useWorkbench() {
                 base: item.base ?? freshText,
                 binary: isBin,
                 preview: false,
+                pinned: Boolean(item?.pinned),
                 viewMode: savedTabMode === 'run' ? 'edit' : savedTabMode,
                 line: item.line || 1,
                 selection: '',
@@ -1209,7 +1218,8 @@ export function useWorkbench() {
                 text,
                 base: text,
                 binary: isBin,
-                preview: Boolean(item?.preview),
+                preview: Boolean(item?.pinned) ? false : Boolean(item?.preview),
+                pinned: Boolean(item?.pinned),
                 viewMode: savedTabMode,
                 line: item?.line || 1,
                 selection: '',
@@ -1315,7 +1325,7 @@ export function useWorkbench() {
   });
   watch(() => state.wsConnected, online => { if (online && restored) refresh().catch(warn); });
   // 监听标签内容、斜体预览态与视图模式变化（确保持续编辑与切换模式都能实时持久化）
-  watch(() => tabs.value.filter(isFileTab).map(tab => [tab.id, tab.preview, tab.viewMode, tab.text]), () => {
+  watch(() => tabs.value.filter(isFileTab).map(tab => [tab.id, tab.preview, tab.pinned, tab.viewMode, tab.text]), () => {
     for (const tab of tabs.value) {
       if (!isFileTab(tab)) continue;
       if (tab.preview && dirty(tab)) tab.preview = false;
@@ -1382,7 +1392,7 @@ export function useWorkbench() {
     project, spaces, space, current, readonly, tree, tabs, active, selected, selectedIds, selectedNodes, undoStack, redoStack, expanded, search, trash, timeline, diff, mode, page, frame, runtimeError, previewLogs, clearPreviewLogs, clipboard, layout, prefix, visible,
     mcpLogs, mcpUnread, mcpEnabled, mcpLoading,
     selectSingle, toggleSelect, selectRange, selectAllVisible, clearSelection,
-    display, focus, pinTab, getHistory, open, refresh, save, closeTab, closeTabs, revealInExplorer, revealInTree, leave, choose, create, uploadFile, uploadBatch, copyNodeTo, modify, moveNodes, undoTreeOp, redoTreeOp, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
+    display, focus, promoteTab, pinTab, getHistory, open, refresh, save, closeTab, closeTabs, revealInExplorer, revealInTree, leave, choose, create, uploadFile, uploadBatch, copyNodeTo, modify, moveNodes, undoTreeOp, redoTreeOp, trashWithConfirm, pasteInto, compare, revert, resolveConflict, attach, runPage,
     openSettingsTab, openMcpLogTab, loadMcpStatus, loadMcpLogs, clearMcpLogs, toggleSideTab,
   };
 }

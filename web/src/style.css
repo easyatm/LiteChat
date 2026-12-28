@@ -162,6 +162,12 @@ button *,
 .msgActions *,
 .codeBox .between,
 .codeBox .between *,
+.md-float-bar,
+.md-float-bar *,
+.lb-toolbar,
+.lb-toolbar *,
+.lb-hint,
+.diagram-state-pill,
 .diagram-head,
 .diagram-head *,
 .callTrigger,
@@ -997,39 +1003,86 @@ main:not(.welcome) :is(.hero, .suggestions) {
   text-decoration: underline;
 }
 .codeBox {
+  position: relative;
   background: var(--soft);
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 12px;
   overflow: hidden;
-  margin: 10px 0;
+  margin: 12px 0;
   white-space: normal;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
-.codeBox .between {
-  border-bottom: 1px solid var(--line);
-  padding: 4px 12px;
-  font-size: 13px;
-  color: var(--muted);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+.codeBox:hover {
+  border-color: var(--edge);
 }
-.codeBox .between button {
+/* 悬浮毛玻璃右上角操作条（平时隐藏，鼠标滑入或聚焦时浮现；触屏端常驻淡显） */
+.md-float-bar {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--muted);
-  padding: 2px 6px;
-  border-radius: 5px;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--edge) 68%, transparent);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  opacity: 0;
+  transform: translateY(-2px);
+  pointer-events: none;
+  transition: opacity 0.16s ease, transform 0.16s ease;
 }
-.codeBox .between button:hover {
+.codeBox:hover > .md-float-bar,
+.codeBox:focus-within > .md-float-bar {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .md-float-bar {
+    opacity: 0.92;
+    transform: none;
+    pointer-events: auto;
+  }
+}
+.md-float-lang {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--hint);
+  padding: 0 7px 0 6px;
+  line-height: 24px;
+  letter-spacing: 0.01em;
+}
+.md-float-btn {
+  width: 26px;
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--muted);
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.md-float-btn:hover {
   color: var(--ink);
   background: var(--hover);
+}
+.md-float-btn.is-active {
+  color: var(--accent);
+  background: var(--tone);
+}
+.md-float-btn.is-done {
+  color: var(--green);
 }
 .codeBox pre.hljs {
   background: transparent;
   margin: 0;
+  padding: 14px 16px;
 }
 .codeBox pre.hljs code {
   background: transparent;
@@ -1135,65 +1188,231 @@ main:not(.welcome) :is(.hero, .suggestions) {
 :root[data-theme='dark'] .hljs-tag {
   color: #7ee7c7;
 }
-/* Mermaid / PlantUML 图表块 */
+/* Mermaid / PlantUML 图表块（无顶栏标题，悬浮操作与大屏缩放） */
 .diagram-block {
   background: var(--surface);
 }
-.diagram-head {
-  background: var(--soft);
-}
-.diagram-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 500;
-}
-.diagram-status {
-  color: var(--hint);
-  font-weight: 400;
-}
-.diagram-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
 .diagram-canvas {
-  padding: 16px;
+  position: relative;
+  padding: 18px 16px;
   overflow: auto;
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  min-height: 64px;
+  min-height: 76px;
   background: var(--surface);
+}
+.diagram-svg-inner {
+  display: flex;
+  justify-content: center;
+  width: 100%;
 }
 .diagram-canvas svg {
   max-width: 100%;
   height: auto;
 }
 .diagram-placeholder {
-  padding: 20px 16px;
+  padding: 28px 16px;
   color: var(--hint);
   font-size: 13px;
-  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 76px;
 }
-.diagram-source-wrap,
+.diagram-source-wrap {
+  position: relative;
+  background: var(--soft);
+  overflow: auto;
+  min-height: 60px;
+}
 .diagram-error-wrap {
   background: var(--soft);
 }
 .diagram-source {
   margin: 0;
-  padding: 12px 14px;
-  font: 13px/1.65 Consolas, ui-monospace, monospace;
+  padding: 14px 16px;
+  font: 13px/1.68 Consolas, ui-monospace, monospace;
   white-space: pre;
   overflow: auto;
 }
 .diagram-error {
   margin: 0;
-  padding: 10px 14px 4px;
+  padding: 12px 16px 4px;
   font-size: 12.5px;
   color: var(--red);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.diagram-state-pill {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--edge) 60%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+}
+.diagram-pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: diagramPulse 1.2s ease-in-out infinite;
+}
+@keyframes diagramPulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.1); }
+}
+
+/* 大屏图表查看器 */
+.diagram-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--bg) 82%, rgba(0, 0, 0, 0.65));
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+}
+:root[data-theme='dark'] .diagram-lightbox {
+  background: rgba(10, 12, 16, 0.84);
+}
+.lb-toolbar {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1202;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 7px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--edge) 75%, transparent);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.24);
+  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  max-width: calc(100vw - 24px);
+}
+.lb-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 0 8px 0 6px;
+  white-space: nowrap;
+}
+.lb-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--line);
+  margin: 0 3px;
+  flex: none;
+}
+.lb-scale {
+  min-width: 44px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.lb-btn {
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--muted);
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.lb-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.lb-btn.is-active {
+  background: var(--tone);
+  color: var(--accent);
+}
+.lb-btn.is-done {
+  color: var(--green);
+}
+.lb-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+.lb-stage.is-dragging {
+  cursor: grabbing;
+}
+.lb-svg-wrap {
+  padding: 24px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.25);
+  pointer-events: auto;
+  user-select: text;
+  flex: none;
+}
+.lb-svg-wrap svg {
+  display: block;
+  max-width: none;
+  max-height: none;
+}
+.lb-source-panel {
+  width: min(920px, calc(100vw - 32px));
+  max-height: calc(100vh - 120px);
+  margin-top: 40px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.28);
+  overflow: auto;
+}
+.lb-hint {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--surface) 76%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.lb-fade-enter-active,
+.lb-fade-leave-active {
+  transition: opacity 0.18s ease;
+}
+.lb-fade-enter-from,
+.lb-fade-leave-to {
+  opacity: 0;
 }
 pre {
   white-space: pre;

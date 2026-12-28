@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import Icon from './Icon.vue';
 import DiagramBlock from './DiagramBlock.vue';
 import { parseMarkdown } from '../lib/markdown.js';
@@ -12,11 +12,20 @@ const props = defineProps({
 });
 
 const blocks = computed(() => parseMarkdown(props.source));
+const copiedIdx = ref(-1);
+let copiedTimer = null;
 
-async function copyCode(code) {
+async function copyCode(code, idx) {
   const ok = await copyToClipboard(code);
+  if (ok) {
+    copiedIdx.value = idx;
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => { copiedIdx.value = -1; }, 1600);
+  }
   showToast(ok ? '已复制代码' : '复制失败');
 }
+
+onBeforeUnmount(() => clearTimeout(copiedTimer));
 </script>
 
 <template>
@@ -31,10 +40,17 @@ async function copyCode(code) {
         :streaming="streaming"
       />
       <div v-else class="codeBox">
-        <div class="between">
-          <span>{{ blk.lang }}</span>
-          <button type="button" @click.stop="copyCode(blk.code)">
-            <Icon name="copy" :size="16" />复制
+        <div class="md-float-bar" role="toolbar" :aria-label="`${blk.lang} 代码操作`">
+          <span v-if="blk.lang && blk.lang !== '代码'" class="md-float-lang">{{ blk.lang }}</span>
+          <button
+            type="button"
+            class="md-float-btn"
+            :class="{ 'is-done': copiedIdx === bi }"
+            :title="copiedIdx === bi ? '已复制' : '复制代码'"
+            :aria-label="copiedIdx === bi ? '已复制' : '复制代码'"
+            @click.stop="copyCode(blk.code, bi)"
+          >
+            <Icon :name="copiedIdx === bi ? 'check' : 'copy'" :size="14" />
           </button>
         </div>
         <pre class="hljs"><code v-html="blk.html"></code></pre>
